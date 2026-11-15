@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { useSession } from '../hooks/useSession';
 import { useGameStore } from '../store/gameStore';
+import { useWebSocket } from '../hooks/useWebSocket';
 
 export default function RoomPage() {
   const { code } = useParams();
@@ -19,6 +20,9 @@ export default function RoomPage() {
   const [copied, setCopied] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
+  // Sprint 2: Real-time presence via STOMP WebSocket
+  const { isConnected, isReady, toggleReady } = useWebSocket(code);
+
   useEffect(() => {
     let isMounted = true;
 
@@ -27,7 +31,8 @@ export default function RoomPage() {
         const response = await api.get(`/rooms/${code.toUpperCase()}`);
         if (isMounted) {
           setRoom(response.data);
-          setPlayers(response.data.players || []);
+          // Only seed players if store doesn't already have live WS players
+          setPlayers((prev) => (prev.length > 0 ? prev : response.data.players || []));
           setError('');
         }
       } catch (err) {
@@ -66,7 +71,14 @@ export default function RoomPage() {
     }
   };
 
-  const isHost = room?.hostGuestId === session?.guestId;
+  // Determine dynamic host status (survives host re-election over WS)
+  const isHost = players.find((p) => p.guestId === session?.guestId)?.isHost
+    || room?.hostGuestId === session?.guestId;
+
+  // Start game condition: at least 2 players, and all non-hosts are ready
+  const nonHostPlayers = players.filter((p) => !p.isHost);
+  const allNonHostsReady = nonHostPlayers.length > 0 && nonHostPlayers.every((p) => p.ready);
+  const canStartGame = players.length >= 2 && allNonHostsReady;
 
   if (loading) {
     return (
@@ -131,13 +143,31 @@ export default function RoomPage() {
           </div>
         </div>
 
-        <button
-          onClick={handleLeaveRoom}
-          disabled={leaving}
-          className="text-xs text-red-400 hover:text-red-300 px-3.5 py-2 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 transition font-semibold"
-        >
-          {leaving ? 'Leaving...' : 'Leave Room'}
-        </button>
+        <div className="flex items-center gap-3">
+          {/* Live WebSocket Sync Pill */}
+          <div
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium transition ${
+              isConnected
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400 animate-ping'
+              }`}
+            />
+            <span>{isConnected ? 'Live Sync Active' : 'Connecting WS...'}</span>
+          </div>
+
+          <button
+            onClick={handleLeaveRoom}
+            disabled={leaving}
+            className="text-xs text-red-400 hover:text-red-300 px-3.5 py-2 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 transition font-semibold"
+          >
+            {leaving ? 'Leaving...' : 'Leave Room'}
+          </button>
+        </div>
       </header>
 
       {/* Main Waiting Area */}
@@ -152,24 +182,51 @@ export default function RoomPage() {
               </span>
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Share the 6-character code with your friends to let them join. Live real-time syncing arrives in Sprint 2!
+              Share the 6-character code with your friends. Player joins, leaves, and ready toggles sync in real time!
             </p>
           </div>
 
-          {isHost ? (
-            <button
-              onClick={() => alert('Sprint 2 will connect live WebSocket presence, and Sprint 4 will start the turn-based drawing loop!')}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 transition shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 text-sm"
-            >
-              <span>Start Game</span>
-              <span>🎮</span>
-            </button>
-          ) : (
-            <div className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs font-semibold text-slate-300">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              Waiting for host to start
-            </div>
-          )}
+          <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
+            {isHost ? (
+              <div className="flex flex-col items-end gap-1.5 w-full sm:w-auto">
+                <button
+                  onClick={() => alert('Starting game loop! Turn-based loop arrives in Sprint 4.')}
+                  disabled={!canStartGame}
+                  className={`w-full sm:w-auto px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2 text-sm transition shadow-lg ${
+                    canStartGame
+                      ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-emerald-500/20 cursor-pointer'
+                      : 'bg-slate-700 text-slate-400 cursor-not-allowed opacity-60'
+                  }`}
+                >
+                  <span>Start Game</span>
+                  <span>🎮</span>
+                </button>
+                {!canStartGame && (
+                  <span className="text-[11px] text-amber-400">
+                    {players.length < 2
+                      ? 'Waiting for at least 1 more player to join...'
+                      : 'Waiting for all players to click Ready...'}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+                <button
+                  onClick={toggleReady}
+                  className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition ${
+                    isReady
+                      ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30'
+                      : 'bg-slate-700 hover:bg-slate-600 text-white border border-slate-600'
+                  }`}
+                >
+                  <span>{isReady ? '✅ Ready!' : '⏳ Ready Up'}</span>
+                </button>
+                <div className="text-xs text-slate-400 hidden sm:block">
+                  {isReady ? 'Waiting for host to start...' : 'Click when you are ready'}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Players Grid */}
@@ -206,11 +263,23 @@ export default function RoomPage() {
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-400 flex items-center gap-1">
-                      {isCurrentUser ? (
-                        <span className="text-emerald-400 font-semibold">(You)</span>
+                    <div className="text-[11px] flex items-center gap-1.5 mt-0.5">
+                      {player.isHost ? (
+                        <span className="text-amber-400 font-medium">👑 Host</span>
+                      ) : player.ready ? (
+                        <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                          Ready
+                        </span>
                       ) : (
-                        <span>Ready</span>
+                        <span className="text-slate-400 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+                          Not Ready
+                        </span>
+                      )}
+
+                      {isCurrentUser && (
+                        <span className="text-emerald-400/80 font-bold ml-auto text-[10px]">(You)</span>
                       )}
                     </div>
                   </div>
@@ -223,7 +292,7 @@ export default function RoomPage() {
 
       {/* Footer */}
       <footer className="text-center text-xs text-slate-600 py-4 border-t border-slate-800">
-        SkribblePro • Sprint 1 Room Management
+        SkribblePro • Sprint 2 WebSocket Foundation & Live Presence
       </footer>
     </div>
   );

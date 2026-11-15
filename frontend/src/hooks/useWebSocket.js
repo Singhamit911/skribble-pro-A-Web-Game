@@ -1,0 +1,64 @@
+import { useEffect, useState, useCallback } from 'react';
+import socketService from '../services/socket';
+import { useGameStore } from '../store/gameStore';
+
+export function useWebSocket(roomCode) {
+  const session = useGameStore((state) => state.session);
+  const setPlayers = useGameStore((state) => state.setPlayers);
+  const players = useGameStore((state) => state.players);
+
+  const [isConnected, setIsConnected] = useState(false);
+
+  useEffect(() => {
+    if (!roomCode || !session?.sessionToken) return;
+
+    const code = roomCode.toUpperCase();
+
+    socketService.connect({
+      token: session.sessionToken,
+      roomCode: code,
+      onConnect: () => {
+        setIsConnected(true);
+      },
+      onDisconnect: () => {
+        setIsConnected(false);
+      },
+      onError: (err) => {
+        console.error('[WebSocket Error]', err);
+        setIsConnected(false);
+      }
+    });
+
+    const subscription = socketService.subscribe(`/topic/room/${code}/players`, (updatedPlayers) => {
+      if (Array.isArray(updatedPlayers)) {
+        setPlayers(updatedPlayers);
+      }
+    });
+
+    return () => {
+      if (subscription?.unsubscribe) {
+        subscription.unsubscribe();
+      }
+      socketService.disconnect();
+      setIsConnected(false);
+    };
+  }, [roomCode, session?.sessionToken, setPlayers]);
+
+  const toggleReady = useCallback(() => {
+    if (!roomCode) return;
+    const code = roomCode.toUpperCase();
+    socketService.send(`/app/room/${code}/ready`, {});
+  }, [roomCode]);
+
+  // Determine current player's ready state
+  const currentPlayer = players.find((p) => p.guestId === session?.guestId);
+  const isReady = currentPlayer?.ready || false;
+
+  return {
+    isConnected,
+    isReady,
+    toggleReady
+  };
+}
+
+export default useWebSocket;
