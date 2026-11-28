@@ -11,9 +11,12 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final WebSocketHandshakeInterceptor handshakeInterceptor;
+    private final CustomHandshakeHandler handshakeHandler;
 
-    public WebSocketConfig(WebSocketHandshakeInterceptor handshakeInterceptor) {
+    public WebSocketConfig(WebSocketHandshakeInterceptor handshakeInterceptor,
+                           CustomHandshakeHandler handshakeHandler) {
         this.handshakeInterceptor = handshakeInterceptor;
+        this.handshakeHandler = handshakeHandler;
     }
 
     @Override
@@ -31,6 +34,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // Register the STOMP endpoint for WebSocket connections
         registry.addEndpoint("/ws")
                 .setAllowedOriginPatterns("*")
+                .setHandshakeHandler(handshakeHandler)
                 .addInterceptors(handshakeInterceptor);
     }
 }

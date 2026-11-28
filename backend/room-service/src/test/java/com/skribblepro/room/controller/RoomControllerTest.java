@@ -78,7 +78,7 @@ class RoomControllerTest {
     }
 
     @Test
-    @DisplayName("GET /rooms/{code}: Returns 200 OK with room information")
+    @DisplayName("GET /rooms/{roomCode}: Returns 200 OK with room information")
     void getRoom_Success_Returns200() throws Exception {
         UUID roomId = UUID.randomUUID();
         RoomResponse response = new RoomResponse(
@@ -96,7 +96,7 @@ class RoomControllerTest {
     }
 
     @Test
-    @DisplayName("POST /rooms/{code}/join: Valid headers returns 200 OK")
+    @DisplayName("POST /rooms/{roomCode}/join: Valid headers returns 200 OK")
     void joinRoom_Success_Returns200() throws Exception {
         UUID roomId = UUID.randomUUID();
         RoomResponse response = new RoomResponse(
@@ -119,7 +119,7 @@ class RoomControllerTest {
     }
 
     @Test
-    @DisplayName("DELETE /rooms/{code}/leave: Calls leaveRoom and returns 204 No Content")
+    @DisplayName("DELETE /rooms/{roomCode}/leave: Calls leaveRoom and returns 204 No Content")
     void leaveRoom_Success_Returns204() throws Exception {
         mockMvc.perform(delete("/rooms/XK92TZ/leave")
                         .header("X-Guest-Id", "player-2"))

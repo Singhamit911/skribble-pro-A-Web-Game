@@ -73,7 +73,7 @@ class PresenceServiceTest {
     }
 
     @Test
-    @DisplayName("broadcastPlayers sends player list to /topic/room/{code}/players")
+    @DisplayName("broadcastPlayers sends player list to /topic/room/{roomCode}/players")
     void testBroadcastPlayers() {
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
         when(hashOperations.get("room:XK92TZ", "hostGuestId")).thenReturn("host-1");

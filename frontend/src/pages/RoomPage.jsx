@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import socketService from '../services/socket';
 import { useSession } from '../hooks/useSession';
 import { useGameStore } from '../store/gameStore';
 import { useWebSocket } from '../hooks/useWebSocket';
 
 export default function RoomPage() {
-  const { code } = useParams();
+  const { roomCode } = useParams();
   const session = useSession(true);
   const navigate = useNavigate();
 
@@ -21,14 +22,14 @@ export default function RoomPage() {
   const [leaving, setLeaving] = useState(false);
 
   // Sprint 2: Real-time presence via STOMP WebSocket
-  const { isConnected, isReady, toggleReady } = useWebSocket(code);
+  const { isConnected, isReady, toggleReady } = useWebSocket(roomCode);
 
   useEffect(() => {
     let isMounted = true;
 
     const fetchRoom = async () => {
       try {
-        const response = await api.get(`/rooms/${code.toUpperCase()}`);
+        const response = await api.get(`/rooms/${roomCode.toUpperCase()}`);
         if (isMounted) {
           setRoom(response.data);
           // Only seed players if store doesn't already have live WS players
@@ -50,10 +51,10 @@ export default function RoomPage() {
     return () => {
       isMounted = false;
     };
-  }, [code, setRoom, setPlayers]);
+  }, [roomCode, setRoom, setPlayers]);
 
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(code.toUpperCase());
+    navigator.clipboard.writeText(roomCode.toUpperCase());
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -61,13 +62,39 @@ export default function RoomPage() {
   const handleLeaveRoom = async () => {
     setLeaving(true);
     try {
-      await api.delete(`/rooms/${code.toUpperCase()}/leave`);
+      await api.delete(`/rooms/${roomCode.toUpperCase()}/leave`);
     } catch (err) {
       console.warn('Error while leaving room:', err);
     } finally {
       setRoom(null);
       setPlayers([]);
       navigate('/lobby');
+    }
+  };
+
+  // Listen for game-state broadcast to navigate all players to game arena
+  useEffect(() => {
+    if (!roomCode) return;
+    const sub = socketService.subscribe(`/topic/room/${roomCode.toUpperCase()}/game-state`, (gameState) => {
+      if (gameState?.gameId) {
+        navigate(`/game/${gameState.gameId}`);
+      }
+    });
+
+    return () => {
+      if (sub?.unsubscribe) sub.unsubscribe();
+    };
+  }, [roomCode, navigate]);
+
+  const handleStartGame = async () => {
+    try {
+      const response = await api.post(`/games/start?room=${roomCode.toUpperCase()}`);
+      if (response.data?.gameId) {
+        navigate(`/game/${response.data.gameId}`);
+      }
+    } catch (err) {
+      console.error('Failed to start game:', err);
+      alert(err.response?.data?.message || 'Failed to start game.');
     }
   };
 
@@ -85,7 +112,7 @@ export default function RoomPage() {
       <div className="min-h-screen flex items-center justify-center p-6 text-center">
         <div className="space-y-3">
           <div className="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <p className="text-sm text-slate-400">Connecting to room {code}...</p>
+          <p className="text-sm text-slate-400">Connecting to room {roomCode}...</p>
         </div>
       </div>
     );
@@ -118,7 +145,7 @@ export default function RoomPage() {
             <div className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Room Code</div>
             <div className="flex items-center gap-2">
               <span className="text-3xl font-mono font-black text-emerald-400 tracking-wider">
-                {code?.toUpperCase()}
+                {roomCode?.toUpperCase()}
               </span>
               <button
                 onClick={handleCopyCode}
@@ -190,7 +217,7 @@ export default function RoomPage() {
             {isHost ? (
               <div className="flex flex-col items-end gap-1.5 w-full sm:w-auto">
                 <button
-                  onClick={() => alert('Starting game loop! Turn-based loop arrives in Sprint 4.')}
+                  onClick={handleStartGame}
                   disabled={!canStartGame}
                   className={`w-full sm:w-auto px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2 text-sm transition shadow-lg ${
                     canStartGame

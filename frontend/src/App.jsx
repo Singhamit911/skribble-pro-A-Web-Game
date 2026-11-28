@@ -11,7 +11,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<EntryPage />} />
         <Route path="/lobby" element={<LobbyPage />} />
-        <Route path="/room/:code" element={<RoomPage />} />
+        <Route path="/room/:roomCode" element={<RoomPage />} />
         <Route path="/game/:id" element={<GamePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

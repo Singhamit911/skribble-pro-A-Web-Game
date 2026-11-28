@@ -27,12 +27,12 @@ public class PresenceService {
         this.messagingTemplate = messagingTemplate;
     }
 
-    public List<RoomPlayerDto> getPlayers(String rawCode) {
-        if (rawCode == null) return List.of();
-        String code = rawCode.trim().toUpperCase();
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
-        String readyKey = "room:" + code + ":ready";
+    public List<RoomPlayerDto> getPlayers(String rawRoomCode) {
+        if (rawRoomCode == null) return List.of();
+        String roomCode = rawRoomCode.trim().toUpperCase();
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
+        String readyKey = "room:" + roomCode + ":ready";
 
         String hostGuestId = (String) redisTemplate.opsForHash().get(roomKey, "hostGuestId");
         Map<Object, Object> playersData = redisTemplate.opsForHash().entries(playersKey);
@@ -60,23 +60,23 @@ public class PresenceService {
         return players;
     }
 
-    public void broadcastPlayers(String rawCode) {
-        if (rawCode == null) return;
-        String code = rawCode.trim().toUpperCase();
-        List<RoomPlayerDto> players = getPlayers(code);
-        messagingTemplate.convertAndSend("/topic/room/" + code + "/players", players);
-        log.info("Broadcasted {} player(s) to /topic/room/{}/players", players.size(), code);
+    public void broadcastPlayers(String rawRoomCode) {
+        if (rawRoomCode == null) return;
+        String roomCode = rawRoomCode.trim().toUpperCase();
+        List<RoomPlayerDto> players = getPlayers(roomCode);
+        messagingTemplate.convertAndSend("/topic/room/" + roomCode + "/players", players);
+        log.info("Broadcasted {} player(s) to /topic/room/{}/players", players.size(), roomCode);
     }
 
-    public void handlePlayerConnected(String rawCode, String guestId, String name, String color) {
-        if (rawCode == null || guestId == null) return;
-        String code = rawCode.trim().toUpperCase();
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+    public void handlePlayerConnected(String rawRoomCode, String guestId, String name, String color) {
+        if (rawRoomCode == null || guestId == null) return;
+        String roomCode = rawRoomCode.trim().toUpperCase();
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
 
         // Check if room exists in Redis
         if (Boolean.FALSE.equals(redisTemplate.hasKey(roomKey))) {
-            log.warn("Player ({}) attempted to connect to non-existent room [{}]", guestId, code);
+            log.warn("Player ({}) attempted to connect to non-existent room [{}]", guestId, roomCode);
             return;
         }
 
@@ -87,30 +87,30 @@ public class PresenceService {
         redisTemplate.opsForHash().put(roomKey, "playerCount", String.valueOf(currentPlayers.size()));
         redisTemplate.expire(roomKey, ROOM_TTL);
 
-        log.info("Player '{}' ({}) connected to room [{}]. Total in room: {}", name, guestId, code, currentPlayers.size());
-        broadcastPlayers(code);
+        log.info("Player '{}' ({}) connected to room [{}]. Total in room: {}", name, guestId, roomCode, currentPlayers.size());
+        broadcastPlayers(roomCode);
     }
 
-    public void toggleReady(String rawCode, String guestId) {
-        if (rawCode == null || guestId == null || guestId.isBlank()) return;
-        String code = rawCode.trim().toUpperCase();
-        String readyKey = "room:" + code + ":ready";
+    public void toggleReady(String rawRoomCode, String guestId) {
+        if (rawRoomCode == null || guestId == null || guestId.isBlank()) return;
+        String roomCode = rawRoomCode.trim().toUpperCase();
+        String readyKey = "room:" + roomCode + ":ready";
 
         String currentVal = (String) redisTemplate.opsForHash().get(readyKey, guestId);
         boolean newReady = !"true".equalsIgnoreCase(currentVal);
         redisTemplate.opsForHash().put(readyKey, guestId, String.valueOf(newReady));
         redisTemplate.expire(readyKey, ROOM_TTL);
 
-        log.info("Player ({}) toggled ready to {} in room [{}]", guestId, newReady, code);
-        broadcastPlayers(code);
+        log.info("Player ({}) toggled ready to {} in room [{}]", guestId, newReady, roomCode);
+        broadcastPlayers(roomCode);
     }
 
-    public void handlePlayerDisconnected(String rawCode, String guestId) {
-        if (rawCode == null || guestId == null) return;
-        String code = rawCode.trim().toUpperCase();
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
-        String readyKey = "room:" + code + ":ready";
+    public void handlePlayerDisconnected(String rawRoomCode, String guestId) {
+        if (rawRoomCode == null || guestId == null) return;
+        String roomCode = rawRoomCode.trim().toUpperCase();
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
+        String readyKey = "room:" + roomCode + ":ready";
 
         redisTemplate.opsForHash().delete(playersKey, guestId);
         redisTemplate.opsForHash().delete(readyKey, guestId);
@@ -118,7 +118,7 @@ public class PresenceService {
         Map<Object, Object> remaining = redisTemplate.opsForHash().entries(playersKey);
 
         if (remaining == null || remaining.isEmpty()) {
-            log.info("Room [{}] is now empty after player ({}) disconnected. Cleaning up Redis state.", code, guestId);
+            log.info("Room [{}] is now empty after player ({}) disconnected. Cleaning up Redis state.", roomCode, guestId);
             redisTemplate.delete(roomKey);
             redisTemplate.delete(playersKey);
             redisTemplate.delete(readyKey);
@@ -134,14 +134,14 @@ public class PresenceService {
 
             redisTemplate.opsForHash().put(roomKey, "hostGuestId", newHostId);
             redisTemplate.opsForHash().put(roomKey, "hostName", newHostName);
-            log.warn("Host '{}' disconnected from room [{}]. Elected new host: '{}' ({})", hostGuestId, code, newHostName, newHostId);
+            log.warn("Host '{}' disconnected from room [{}]. Elected new host: '{}' ({})", hostGuestId, roomCode, newHostName, newHostId);
         }
 
         redisTemplate.opsForHash().put(roomKey, "playerCount", String.valueOf(remaining.size()));
         redisTemplate.expire(roomKey, ROOM_TTL);
         redisTemplate.expire(playersKey, ROOM_TTL);
 
-        log.info("Player ({}) disconnected from room [{}]. Remaining players: {}", guestId, code, remaining.size());
-        broadcastPlayers(code);
+        log.info("Player ({}) disconnected from room [{}]. Remaining players: {}", guestId, roomCode, remaining.size());
+        broadcastPlayers(roomCode);
     }
 }

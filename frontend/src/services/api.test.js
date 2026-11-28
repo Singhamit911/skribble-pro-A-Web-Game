@@ -1,9 +1,16 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import api from './api';
+import { useGameStore } from '../store/gameStore';
+import socketService from './socket';
 
-describe('API service (Axios interceptor)', () => {
+describe('API service (Axios interceptors)', () => {
   beforeEach(() => {
     localStorage.clear();
+    useGameStore.getState().clearSession();
+    useGameStore.getState().setRoom(null);
+    useGameStore.getState().setPlayers([]);
+    useGameStore.getState().setGameState(null);
+    vi.restoreAllMocks();
   });
 
   it('should not attach Authorization header if session token is absent', () => {
@@ -23,6 +30,57 @@ describe('API service (Axios interceptor)', () => {
 
     const modifiedConfig = interceptor(config);
     expect(modifiedConfig.headers.Authorization).toBe('Bearer test-token-777');
+  });
+
+  it('should pass through successful responses unchanged', () => {
+    const responseInterceptor = api.interceptors.response.handlers[0].fulfilled;
+    const mockResponse = { status: 200, data: { ok: true } };
+
+    expect(responseInterceptor(mockResponse)).toBe(mockResponse);
+  });
+
+  it('should clear session, store state, and disconnect socket on 401 Unauthorized', async () => {
+    useGameStore.getState().setSession({
+      sessionToken: 'expired-token',
+      guestId: 'guest-123',
+      name: 'Alice',
+      color: '#FF6B6B'
+    });
+    useGameStore.getState().setRoom({ code: 'XK92TZ' });
+    useGameStore.getState().setPlayers([{ guestId: 'guest-123', name: 'Alice' }]);
+    useGameStore.getState().setGameState({ status: 'IN_PROGRESS' });
+    const disconnectSpy = vi.spyOn(socketService, 'disconnect').mockImplementation(() => {});
+
+    const errorInterceptor = api.interceptors.response.handlers[0].rejected;
+    const unauthorizedError = { response: { status: 401 } };
+
+    await expect(errorInterceptor(unauthorizedError)).rejects.toBe(unauthorizedError);
+
+    expect(useGameStore.getState().session.sessionToken).toBeNull();
+    expect(localStorage.getItem('skribblepro_session_token')).toBeNull();
+    expect(useGameStore.getState().room).toBeNull();
+    expect(useGameStore.getState().players).toEqual([]);
+    expect(useGameStore.getState().gameState).toBeNull();
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should keep session intact on non-401 errors (e.g. 404 or 500)', async () => {
+    useGameStore.getState().setSession({
+      sessionToken: 'valid-token',
+      guestId: 'guest-123',
+      name: 'Alice',
+      color: '#FF6B6B'
+    });
+    const disconnectSpy = vi.spyOn(socketService, 'disconnect').mockImplementation(() => {});
+
+    const errorInterceptor = api.interceptors.response.handlers[0].rejected;
+    const notFoundError = { response: { status: 404 } };
+
+    await expect(errorInterceptor(notFoundError)).rejects.toBe(notFoundError);
+
+    expect(useGameStore.getState().session.sessionToken).toBe('valid-token');
+    expect(localStorage.getItem('skribblepro_session_token')).toBe('valid-token');
+    expect(disconnectSpy).not.toHaveBeenCalled();
   });
 });
 

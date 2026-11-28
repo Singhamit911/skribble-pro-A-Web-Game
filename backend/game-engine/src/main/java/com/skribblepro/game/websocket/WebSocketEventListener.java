@@ -55,8 +55,8 @@ public class WebSocketEventListener {
                 String roomCode = matcher.group(1);
                 Map<String, Object> attributes = headerAccessor.getSessionAttributes();
                 if (attributes != null) {
-                    // Update session attributes with roomCode if not present
-                    attributes.put("roomCode", roomCode.toUpperCase());
+                    // Populate roomCode only if not already set during handshake
+                    attributes.putIfAbsent("roomCode", roomCode.toUpperCase());
                     String guestId = (String) attributes.get("guestId");
                     String name = (String) attributes.get("guestName");
                     String color = (String) attributes.getOrDefault("guestColor", "#FF6B6B");

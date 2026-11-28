@@ -93,14 +93,14 @@ class RoomServiceTest {
     @Test
     @DisplayName("getRoom: Cache Hit reads directly from Redis without querying PostgreSQL")
     void getRoom_CacheHit_ReadsFromRedis() {
-        String code = "XK92TZ";
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+        String roomCode = "XK92TZ";
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
         UUID roomId = UUID.randomUUID();
 
         Map<Object, Object> roomData = Map.of(
                 "id", roomId.toString(),
-                "code", code,
+                "code", roomCode,
                 "hostGuestId", "host-1",
                 "hostName", "Sangi",
                 "status", "WAITING",
@@ -119,9 +119,9 @@ class RoomServiceTest {
         when(hashOperations.entries(roomKey)).thenReturn(roomData);
         when(hashOperations.entries(playersKey)).thenReturn(playersData);
 
-        RoomResponse response = roomService.getRoom(code);
+        RoomResponse response = roomService.getRoom(roomCode);
 
-        assertThat(response.code()).isEqualTo(code);
+        assertThat(response.code()).isEqualTo(roomCode);
         assertThat(response.hostName()).isEqualTo("Sangi");
         assertThat(response.players()).hasSize(1);
         assertThat(response.players().get(0).isHost()).isTrue();
@@ -132,17 +132,17 @@ class RoomServiceTest {
     @Test
     @DisplayName("getRoom: Cache Miss rehydrates Redis from PostgreSQL")
     void getRoom_CacheMiss_RehydratesFromPostgres() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
-        Room room = new Room(roomId, code, "host-1", "Sangi", 3, 80, 8, "General");
+        Room room = new Room(roomId, roomCode, "host-1", "Sangi", 3, 80, 8, "General");
         RoomPlayer player = new RoomPlayer(new RoomPlayerId(roomId, "host-1"), "Sangi", "#FF6B6B");
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
         // Initial check returns empty (cache miss)
-        when(hashOperations.entries("room:" + code)).thenReturn(Map.of())
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(Map.of())
                 .thenReturn(Map.of(
                         "id", roomId.toString(),
-                        "code", code,
+                        "code", roomCode,
                         "hostGuestId", "host-1",
                         "hostName", "Sangi",
                         "status", "WAITING",
@@ -153,27 +153,27 @@ class RoomServiceTest {
                         "playerCount", "1"
                 ));
 
-        when(hashOperations.entries("room:" + code + ":players")).thenReturn(Map.of("host-1", "Sangi|#FF6B6B"));
-        when(roomRepository.findByCode(code)).thenReturn(Optional.of(room));
+        when(hashOperations.entries("room:" + roomCode + ":players")).thenReturn(Map.of("host-1", "Sangi|#FF6B6B"));
+        when(roomRepository.findByCode(roomCode)).thenReturn(Optional.of(room));
         when(roomPlayerRepository.findByIdRoomIdOrderByJoinedAtAsc(roomId)).thenReturn(List.of(player));
 
-        RoomResponse response = roomService.getRoom(code);
+        RoomResponse response = roomService.getRoom(roomCode);
 
-        assertThat(response.code()).isEqualTo(code);
-        verify(roomRepository).findByCode(code);
-        verify(hashOperations).putAll(eq("room:" + code), anyMap());
-        verify(hashOperations).put(eq("room:" + code + ":players"), eq("host-1"), eq("Sangi|#FF6B6B"));
+        assertThat(response.code()).isEqualTo(roomCode);
+        verify(roomRepository).findByCode(roomCode);
+        verify(hashOperations).putAll(eq("room:" + roomCode), anyMap());
+        verify(hashOperations).put(eq("room:" + roomCode + ":players"), eq("host-1"), eq("Sangi|#FF6B6B"));
     }
 
     @Test
     @DisplayName("getRoom: Throws 404 Not Found when room does not exist in Redis or DB")
     void getRoom_NotFound_ThrowsNotFound() {
-        String code = "NOTFND";
+        String roomCode = "NOTFND";
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(Map.of());
-        when(roomRepository.findByCode(code)).thenReturn(Optional.empty());
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(Map.of());
+        when(roomRepository.findByCode(roomCode)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> roomService.getRoom(code))
+        assertThatThrownBy(() -> roomService.getRoom(roomCode))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Room not found");
     }
@@ -181,12 +181,12 @@ class RoomServiceTest {
     @Test
     @DisplayName("joinRoom: Adds player to DB and Redis hash when room has capacity")
     void joinRoom_Success() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
 
         Map<Object, Object> roomData = new HashMap<>(Map.of(
                 "id", roomId.toString(),
-                "code", code,
+                "code", roomCode,
                 "hostGuestId", "host-1",
                 "hostName", "Sangi",
                 "status", "WAITING",
@@ -207,28 +207,28 @@ class RoomServiceTest {
         );
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(roomData);
-        when(hashOperations.entries("room:" + code + ":players"))
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(roomData);
+        when(hashOperations.entries("room:" + roomCode + ":players"))
                 .thenReturn(currentPlayers)
                 .thenReturn(updatedPlayers);
 
-        RoomResponse response = roomService.joinRoom(code, "player-2", "Alex", "#4ECDC4");
+        RoomResponse response = roomService.joinRoom(roomCode, "player-2", "Alex", "#4ECDC4");
 
         assertThat(response.playerCount()).isEqualTo(2);
         verify(roomPlayerRepository).save(any(RoomPlayer.class));
-        verify(hashOperations).put("room:" + code + ":players", "player-2", "Alex|#4ECDC4");
-        verify(hashOperations).put("room:" + code, "playerCount", "2");
+        verify(hashOperations).put("room:" + roomCode + ":players", "player-2", "Alex|#4ECDC4");
+        verify(hashOperations).put("room:" + roomCode, "playerCount", "2");
     }
 
     @Test
     @DisplayName("joinRoom: Throws 400 Bad Request when room is full")
     void joinRoom_RoomFull_ThrowsBadRequest() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
 
         Map<Object, Object> roomData = Map.of(
                 "id", roomId.toString(),
-                "code", code,
+                "code", roomCode,
                 "status", "WAITING",
                 "maxPlayers", "2"
         );
@@ -239,10 +239,10 @@ class RoomServiceTest {
         );
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(roomData);
-        when(hashOperations.entries("room:" + code + ":players")).thenReturn(currentPlayers);
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(roomData);
+        when(hashOperations.entries("room:" + roomCode + ":players")).thenReturn(currentPlayers);
 
-        assertThatThrownBy(() -> roomService.joinRoom(code, "p3", "Player3", "#FED766"))
+        assertThatThrownBy(() -> roomService.joinRoom(roomCode, "p3", "Player3", "#FED766"))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Room is full");
 
@@ -252,20 +252,20 @@ class RoomServiceTest {
     @Test
     @DisplayName("joinRoom: Throws 400 Bad Request when game is already in progress")
     void joinRoom_GameInProgress_ThrowsBadRequest() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
 
         Map<Object, Object> roomData = Map.of(
                 "id", roomId.toString(),
-                "code", code,
+                "code", roomCode,
                 "status", "IN_PROGRESS",
                 "maxPlayers", "8"
         );
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(roomData);
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(roomData);
 
-        assertThatThrownBy(() -> roomService.joinRoom(code, "p2", "Alex", "#4ECDC4"))
+        assertThatThrownBy(() -> roomService.joinRoom(roomCode, "p2", "Alex", "#4ECDC4"))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Game status is IN_PROGRESS");
     }
@@ -273,12 +273,12 @@ class RoomServiceTest {
     @Test
     @DisplayName("joinRoom: Re-joining an already joined room is idempotent")
     void joinRoom_AlreadyJoined_IsIdempotent() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
 
         Map<Object, Object> roomData = Map.of(
                 "id", roomId.toString(),
-                "code", code,
+                "code", roomCode,
                 "hostGuestId", "host-1",
                 "hostName", "Sangi",
                 "status", "WAITING",
@@ -291,10 +291,10 @@ class RoomServiceTest {
         );
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(roomData);
-        when(hashOperations.entries("room:" + code + ":players")).thenReturn(currentPlayers);
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(roomData);
+        when(hashOperations.entries("room:" + roomCode + ":players")).thenReturn(currentPlayers);
 
-        RoomResponse response = roomService.joinRoom(code, "player-2", "Alex", "#4ECDC4");
+        RoomResponse response = roomService.joinRoom(roomCode, "player-2", "Alex", "#4ECDC4");
 
         assertThat(response).isNotNull();
         verify(roomPlayerRepository, never()).save(any());
@@ -303,7 +303,7 @@ class RoomServiceTest {
     @Test
     @DisplayName("leaveRoom: Regular player leaves; updates playerCount and retains host")
     void leaveRoom_RegularPlayerLeaves_UpdatesCount() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
 
         Map<Object, Object> roomData = Map.of(
@@ -312,24 +312,24 @@ class RoomServiceTest {
         );
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(roomData);
-        when(hashOperations.entries("room:" + code + ":players")).thenReturn(Map.of(
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(roomData);
+        when(hashOperations.entries("room:" + roomCode + ":players")).thenReturn(Map.of(
                 "host-1", "Sangi|#FF6B6B"
         ));
 
-        roomService.leaveRoom(code, "player-2");
+        roomService.leaveRoom(roomCode, "player-2");
 
         verify(roomPlayerRepository).deleteByIdRoomIdAndIdGuestId(roomId, "player-2");
-        verify(hashOperations).delete("room:" + code + ":players", "player-2");
-        verify(hashOperations).put("room:" + code, "playerCount", "1");
+        verify(hashOperations).delete("room:" + roomCode + ":players", "player-2");
+        verify(hashOperations).put("room:" + roomCode, "playerCount", "1");
     }
 
     @Test
     @DisplayName("leaveRoom: Host leaves; dynamically promotes next player as new host")
     void leaveRoom_HostLeaves_ElectsNewHost() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
-        Room room = new Room(roomId, code, "host-1", "Sangi", 3, 80, 8, "General");
+        Room room = new Room(roomId, roomCode, "host-1", "Sangi", 3, 80, 8, "General");
 
         Map<Object, Object> roomData = Map.of(
                 "id", roomId.toString(),
@@ -337,16 +337,16 @@ class RoomServiceTest {
         );
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(roomData);
-        when(hashOperations.entries("room:" + code + ":players")).thenReturn(Map.of(
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(roomData);
+        when(hashOperations.entries("room:" + roomCode + ":players")).thenReturn(Map.of(
                 "player-2", "Alex|#4ECDC4"
         ));
         when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
 
-        roomService.leaveRoom(code, "host-1");
+        roomService.leaveRoom(roomCode, "host-1");
 
-        verify(hashOperations).put("room:" + code, "hostGuestId", "player-2");
-        verify(hashOperations).put("room:" + code, "hostName", "Alex");
+        verify(hashOperations).put("room:" + roomCode, "hostGuestId", "player-2");
+        verify(hashOperations).put("room:" + roomCode, "hostName", "Alex");
         verify(roomRepository).save(any(Room.class));
         assertThat(room.getHostGuestId()).isEqualTo("player-2");
         assertThat(room.getHostName()).isEqualTo("Alex");
@@ -355,9 +355,9 @@ class RoomServiceTest {
     @Test
     @DisplayName("leaveRoom: Last player leaves; finishes room and deletes Redis keys")
     void leaveRoom_LastPlayerLeaves_FinishesRoom() {
-        String code = "XK92TZ";
+        String roomCode = "XK92TZ";
         UUID roomId = UUID.randomUUID();
-        Room room = new Room(roomId, code, "host-1", "Sangi", 3, 80, 8, "General");
+        Room room = new Room(roomId, roomCode, "host-1", "Sangi", 3, 80, 8, "General");
 
         Map<Object, Object> roomData = Map.of(
                 "id", roomId.toString(),
@@ -365,14 +365,14 @@ class RoomServiceTest {
         );
 
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.entries("room:" + code)).thenReturn(roomData);
-        when(hashOperations.entries("room:" + code + ":players")).thenReturn(Map.of());
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(roomData);
+        when(hashOperations.entries("room:" + roomCode + ":players")).thenReturn(Map.of());
         when(roomRepository.findById(roomId)).thenReturn(Optional.of(room));
 
-        roomService.leaveRoom(code, "host-1");
+        roomService.leaveRoom(roomCode, "host-1");
 
-        verify(redisTemplate).delete("room:" + code);
-        verify(redisTemplate).delete("room:" + code + ":players");
+        verify(redisTemplate).delete("room:" + roomCode);
+        verify(redisTemplate).delete("room:" + roomCode + ":players");
         assertThat(room.getStatus()).isEqualTo("FINISHED");
         verify(roomRepository).save(room);
     }

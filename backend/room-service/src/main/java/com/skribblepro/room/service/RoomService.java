@@ -45,12 +45,12 @@ public class RoomService {
 
     @Transactional
     public RoomResponse createRoom(String hostGuestId, String hostName, String hostColor, CreateRoomRequest request) {
-        String code = generateUniqueRoomCode();
+        String roomCode = generateUniqueRoomCode();
         UUID roomId = UUID.randomUUID();
 
         Room room = new Room(
                 roomId,
-                code,
+                roomCode,
                 hostGuestId,
                 hostName,
                 request.rounds(),
@@ -64,12 +64,12 @@ public class RoomService {
         roomPlayerRepository.save(hostPlayer);
 
         // Redis: cache room metadata
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
 
         Map<String, String> roomData = Map.of(
                 "id", roomId.toString(),
-                "code", code,
+                "code", roomCode,
                 "hostGuestId", hostGuestId,
                 "hostName", hostName,
                 "status", "WAITING",
@@ -87,12 +87,12 @@ public class RoomService {
         redisTemplate.opsForHash().put(playersKey, hostGuestId, hostName + "|" + hostColor);
         redisTemplate.expire(playersKey, ROOM_TTL);
 
-        log.info("Created room [{}] in PostgreSQL and Redis. Host: '{}' ({})", code, hostName, hostGuestId);
+        log.info("Created room [{}] in PostgreSQL and Redis. Host: '{}' ({})", roomCode, hostName, hostGuestId);
 
         List<RoomPlayerDto> players = List.of(new RoomPlayerDto(hostGuestId, hostName, hostColor, true));
         return new RoomResponse(
                 roomId,
-                code,
+                roomCode,
                 hostGuestId,
                 hostName,
                 "WAITING",
@@ -105,37 +105,37 @@ public class RoomService {
         );
     }
 
-    public RoomResponse getRoom(String rawCode) {
-        String code = normalizeCode(rawCode);
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+    public RoomResponse getRoom(String rawRoomCode) {
+        String roomCode = normalizeRoomCode(rawRoomCode);
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
 
         Map<Object, Object> roomData = redisTemplate.opsForHash().entries(roomKey);
 
         if (roomData == null || roomData.isEmpty()) {
-            log.info("Cache miss for room [{}]. Rehydrating from PostgreSQL...", code);
+            log.info("Cache miss for room [{}]. Rehydrating from PostgreSQL...", roomCode);
             // Cache miss: try rehydrating from PostgreSQL
-            Room room = roomRepository.findByCode(code)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found: " + code));
+            Room room = roomRepository.findByCode(roomCode)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found: " + roomCode));
             return rehydrateAndGet(room);
         }
 
-        log.debug("Cache hit for room [{}]", code);
-        return buildResponseFromRedis(code, roomData, playersKey);
+        log.debug("Cache hit for room [{}]", roomCode);
+        return buildResponseFromRedis(roomCode, roomData, playersKey);
     }
 
     @Transactional
-    public RoomResponse joinRoom(String rawCode, String guestId, String name, String color) {
-        String code = normalizeCode(rawCode);
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+    public RoomResponse joinRoom(String rawRoomCode, String guestId, String name, String color) {
+        String roomCode = normalizeRoomCode(rawRoomCode);
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
 
         Map<Object, Object> roomData = redisTemplate.opsForHash().entries(roomKey);
         Room room;
 
         if (roomData == null || roomData.isEmpty()) {
-            room = roomRepository.findByCode(code)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found: " + code));
+            room = roomRepository.findByCode(roomCode)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found: " + roomCode));
             rehydrateCache(room);
             roomData = redisTemplate.opsForHash().entries(roomKey);
         } else {
@@ -145,7 +145,7 @@ public class RoomService {
 
         String status = (String) roomData.get("status");
         if (!"WAITING".equalsIgnoreCase(status)) {
-            log.warn("Join rejected: room [{}] status is {}", code, status);
+            log.warn("Join rejected: room [{}] status is {}", roomCode, status);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot join room. Game status is " + status);
         }
 
@@ -154,12 +154,12 @@ public class RoomService {
 
         // Check if player is already present
         if (currentPlayers.containsKey(guestId)) {
-            log.debug("Player '{}' ({}) already in room [{}] (idempotent join)", name, guestId, code);
-            return buildResponseFromRedis(code, roomData, playersKey);
+            log.debug("Player '{}' ({}) already in room [{}] (idempotent join)", name, guestId, roomCode);
+            return buildResponseFromRedis(roomCode, roomData, playersKey);
         }
 
         if (currentPlayers.size() >= maxPlayers) {
-            log.warn("Join rejected: room [{}] is full ({}/{} players)", code, currentPlayers.size(), maxPlayers);
+            log.warn("Join rejected: room [{}] is full ({}/{} players)", roomCode, currentPlayers.size(), maxPlayers);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Room is full (max " + maxPlayers + " players)");
         }
 
@@ -176,17 +176,17 @@ public class RoomService {
         redisTemplate.opsForHash().put(roomKey, "playerCount", String.valueOf(updatedCount));
         redisTemplate.expire(roomKey, ROOM_TTL);
 
-        log.info("Player '{}' ({}) joined room [{}]. Total players: {}", name, guestId, code, updatedCount);
+        log.info("Player '{}' ({}) joined room [{}]. Total players: {}", name, guestId, roomCode, updatedCount);
 
         roomData.put("playerCount", String.valueOf(updatedCount));
-        return buildResponseFromRedis(code, roomData, playersKey);
+        return buildResponseFromRedis(roomCode, roomData, playersKey);
     }
 
     @Transactional
-    public void leaveRoom(String rawCode, String guestId) {
-        String code = normalizeCode(rawCode);
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+    public void leaveRoom(String rawRoomCode, String guestId) {
+        String roomCode = normalizeRoomCode(rawRoomCode);
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
 
         Map<Object, Object> roomData = redisTemplate.opsForHash().entries(roomKey);
         if (roomData == null || roomData.isEmpty()) {
@@ -211,7 +211,7 @@ public class RoomService {
                 r.setStatus("FINISHED");
                 roomRepository.save(r);
             });
-            log.info("Room [{}] is now empty. Deleting Redis keys and marking FINISHED in PostgreSQL", code);
+            log.info("Room [{}] is now empty. Deleting Redis keys and marking FINISHED in PostgreSQL", roomCode);
         } else {
             int newCount = remainingPlayers.size();
             redisTemplate.opsForHash().put(roomKey, "playerCount", String.valueOf(newCount));
@@ -230,9 +230,9 @@ public class RoomService {
                     r.setHostName(newHostName);
                     roomRepository.save(r);
                 });
-                log.warn("Host '{}' left room [{}]. Elected new host: '{}' ({})", hostGuestId, code, newHostName, newHostId);
+                log.warn("Host '{}' left room [{}]. Elected new host: '{}' ({})", hostGuestId, roomCode, newHostName, newHostId);
             } else {
-                log.info("Player ({}) left room [{}]. Remaining players: {}", guestId, code, newCount);
+                log.info("Player ({}) left room [{}]. Remaining players: {}", guestId, roomCode, newCount);
             }
 
             redisTemplate.expire(roomKey, ROOM_TTL);
@@ -246,22 +246,22 @@ public class RoomService {
             for (int i = 0; i < 6; i++) {
                 sb.append(CODE_CHARS.charAt(RANDOM.nextInt(CODE_CHARS.length())));
             }
-            String code = sb.toString();
-            if (!roomRepository.existsByCode(code) && Boolean.FALSE.equals(redisTemplate.hasKey("room:" + code))) {
-                return code;
+            String candidateRoomCode = sb.toString();
+            if (!roomRepository.existsByCode(candidateRoomCode) && Boolean.FALSE.equals(redisTemplate.hasKey("room:" + candidateRoomCode))) {
+                return candidateRoomCode;
             }
         }
         throw new IllegalStateException("Failed to generate a unique room code. Please try again.");
     }
 
-    private String normalizeCode(String code) {
-        if (code == null || code.trim().length() != 6) {
+    private String normalizeRoomCode(String rawRoomCode) {
+        if (rawRoomCode == null || rawRoomCode.trim().length() != 6) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Room code must be exactly 6 characters");
         }
-        return code.trim().toUpperCase();
+        return rawRoomCode.trim().toUpperCase();
     }
 
-    private RoomResponse buildResponseFromRedis(String code, Map<Object, Object> roomData, String playersKey) {
+    private RoomResponse buildResponseFromRedis(String roomCode, Map<Object, Object> roomData, String playersKey) {
         String hostGuestId = (String) roomData.get("hostGuestId");
         Map<Object, Object> playerEntries = redisTemplate.opsForHash().entries(playersKey);
 
@@ -278,7 +278,7 @@ public class RoomService {
 
         return new RoomResponse(
                 UUID.fromString((String) roomData.get("id")),
-                code,
+                roomCode,
                 hostGuestId,
                 (String) roomData.get("hostName"),
                 (String) roomData.get("status"),
@@ -293,23 +293,23 @@ public class RoomService {
 
     private RoomResponse rehydrateAndGet(Room room) {
         rehydrateCache(room);
-        String code = room.getCode();
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+        String roomCode = room.getCode();
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
         Map<Object, Object> roomData = redisTemplate.opsForHash().entries(roomKey);
-        return buildResponseFromRedis(code, roomData, playersKey);
+        return buildResponseFromRedis(roomCode, roomData, playersKey);
     }
 
     private void rehydrateCache(Room room) {
-        String code = room.getCode();
-        String roomKey = "room:" + code;
-        String playersKey = "room:" + code + ":players";
+        String roomCode = room.getCode();
+        String roomKey = "room:" + roomCode;
+        String playersKey = "room:" + roomCode + ":players";
 
         List<RoomPlayer> dbPlayers = roomPlayerRepository.findByIdRoomIdOrderByJoinedAtAsc(room.getId());
 
         Map<String, String> roomData = Map.of(
                 "id", room.getId().toString(),
-                "code", code,
+                "code", roomCode,
                 "hostGuestId", room.getHostGuestId(),
                 "hostName", room.getHostName(),
                 "status", room.getStatus(),

@@ -12,11 +12,11 @@ export function useWebSocket(roomCode) {
   useEffect(() => {
     if (!roomCode || !session?.sessionToken) return;
 
-    const code = roomCode.toUpperCase();
+    const normalizedRoomCode = roomCode.toUpperCase();
 
     socketService.connect({
       token: session.sessionToken,
-      roomCode: code,
+      roomCode: normalizedRoomCode,
       onConnect: () => {
         setIsConnected(true);
       },
@@ -29,7 +29,7 @@ export function useWebSocket(roomCode) {
       }
     });
 
-    const subscription = socketService.subscribe(`/topic/room/${code}/players`, (updatedPlayers) => {
+    const subscription = socketService.subscribe(`/topic/room/${normalizedRoomCode}/players`, (updatedPlayers) => {
       if (Array.isArray(updatedPlayers)) {
         setPlayers(updatedPlayers);
       }
@@ -46,8 +46,8 @@ export function useWebSocket(roomCode) {
 
   const toggleReady = useCallback(() => {
     if (!roomCode) return;
-    const code = roomCode.toUpperCase();
-    socketService.send(`/app/room/${code}/ready`, {});
+    const normalizedRoomCode = roomCode.toUpperCase();
+    socketService.send(`/app/room/${normalizedRoomCode}/ready`, {});
   }, [roomCode]);
 
   // Determine current player's ready state

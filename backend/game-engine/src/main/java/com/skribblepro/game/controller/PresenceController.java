@@ -21,22 +21,22 @@ public class PresenceController {
         this.presenceService = presenceService;
     }
 
-    @MessageMapping("/room/{code}/ready")
-    public void toggleReady(@DestinationVariable String code, SimpMessageHeaderAccessor headerAccessor) {
+    @MessageMapping("/room/{roomCode}/ready")
+    public void toggleReady(@DestinationVariable String roomCode, SimpMessageHeaderAccessor headerAccessor) {
         Map<String, Object> attributes = headerAccessor.getSessionAttributes();
         if (attributes != null) {
             String guestId = (String) attributes.get("guestId");
             if (guestId != null) {
-                log.info("Received toggle ready request for room [{}] from player ({})", code, guestId);
-                presenceService.toggleReady(code, guestId);
+                log.info("Received toggle ready request for room [{}] from player ({})", roomCode, guestId);
+                presenceService.toggleReady(roomCode, guestId);
                 return;
             }
         }
-        log.warn("Toggle ready rejected for room [{}]: missing guestId in session attributes", code);
+        log.warn("Toggle ready rejected for room [{}]: missing guestId in session attributes", roomCode);
     }
 
-    @MessageMapping("/room/{code}/join")
-    public void joinRoom(@DestinationVariable String code, SimpMessageHeaderAccessor headerAccessor) {
+    @MessageMapping("/room/{roomCode}/join")
+    public void joinRoom(@DestinationVariable String roomCode, SimpMessageHeaderAccessor headerAccessor) {
         Map<String, Object> attributes = headerAccessor.getSessionAttributes();
         if (attributes != null) {
             String guestId = (String) attributes.get("guestId");
@@ -44,11 +44,11 @@ public class PresenceController {
             String color = (String) attributes.getOrDefault("guestColor", "#FF6B6B");
 
             if (guestId != null && name != null) {
-                log.info("Received explicit STOMP join for room [{}] from player '{}' ({})", code, name, guestId);
-                presenceService.handlePlayerConnected(code, guestId, name, color);
+                log.info("Received explicit STOMP join for room [{}] from player '{}' ({})", roomCode, name, guestId);
+                presenceService.handlePlayerConnected(roomCode, guestId, name, color);
                 return;
             }
         }
-        log.warn("STOMP join rejected for room [{}]: missing session attributes", code);
+        log.warn("STOMP join rejected for room [{}]: missing session attributes", roomCode);
     }
 }

@@ -45,16 +45,16 @@ public class RoomController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    @GetMapping("/{code}")
-    public ResponseEntity<RoomResponse> getRoom(@PathVariable String code) {
-        log.debug("REST GET /rooms/{}", code);
-        RoomResponse response = roomService.getRoom(code);
+    @GetMapping("/{roomCode}")
+    public ResponseEntity<RoomResponse> getRoom(@PathVariable String roomCode) {
+        log.debug("REST GET /rooms/{}", roomCode);
+        RoomResponse response = roomService.getRoom(roomCode);
         return ResponseEntity.ok(response);
     }
 
-    @PostMapping("/{code}/join")
+    @PostMapping("/{roomCode}/join")
     public ResponseEntity<RoomResponse> joinRoom(
-            @PathVariable String code,
+            @PathVariable String roomCode,
             @RequestHeader(value = "X-Guest-Id", required = false) String guestId,
             @RequestHeader(value = "X-Guest-Name", required = false) String guestName,
             @RequestHeader(value = "X-Guest-Color", required = false) String guestColor) {
@@ -62,31 +62,31 @@ public class RoomController {
         validateGuestHeaders(guestId, guestName);
         String color = (guestColor != null && !guestColor.isBlank()) ? guestColor : "#FF6B6B";
 
-        log.info("REST POST /rooms/{}/join: guest '{}' ({}) joining", code, guestName, guestId);
-        RoomResponse response = roomService.joinRoom(code, guestId, guestName, color);
+        log.info("REST POST /rooms/{}/join: guest '{}' ({}) joining", roomCode, guestName, guestId);
+        RoomResponse response = roomService.joinRoom(roomCode, guestId, guestName, color);
         return ResponseEntity.ok(response);
     }
 
-    @DeleteMapping("/{code}/leave")
+    @DeleteMapping("/{roomCode}/leave")
     public ResponseEntity<Void> leaveRoomDelete(
-            @PathVariable String code,
+            @PathVariable String roomCode,
             @RequestHeader(value = "X-Guest-Id", required = false) String guestId) {
 
         if (guestId == null || guestId.isBlank()) {
-            log.warn("REST DELETE /rooms/{}/leave rejected: missing X-Guest-Id", code);
+            log.warn("REST DELETE /rooms/{}/leave rejected: missing X-Guest-Id", roomCode);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing X-Guest-Id header");
         }
-        log.info("REST DELETE /rooms/{}/leave: guest ({}) leaving", code, guestId);
-        roomService.leaveRoom(code, guestId);
+        log.info("REST DELETE /rooms/{}/leave: guest ({}) leaving", roomCode, guestId);
+        roomService.leaveRoom(roomCode, guestId);
         return ResponseEntity.noContent().build();
     }
 
-    @PostMapping("/{code}/leave")
+    @PostMapping("/{roomCode}/leave")
     public ResponseEntity<Void> leaveRoomPost(
-            @PathVariable String code,
+            @PathVariable String roomCode,
             @RequestHeader(value = "X-Guest-Id", required = false) String guestId) {
 
-        return leaveRoomDelete(code, guestId);
+        return leaveRoomDelete(roomCode, guestId);
     }
 
     private void validateGuestHeaders(String guestId, String guestName) {

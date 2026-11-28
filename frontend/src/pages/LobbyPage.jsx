@@ -55,15 +55,15 @@ export default function LobbyPage() {
     e.preventDefault();
     setJoinError('');
 
-    const code = roomCode.trim().toUpperCase();
-    if (code.length !== 6) {
+    const normalizedRoomCode = roomCode.trim().toUpperCase();
+    if (normalizedRoomCode.length !== 6) {
       setJoinError('Room code must be exactly 6 characters');
       return;
     }
 
     setJoinLoading(true);
     try {
-      const response = await api.post(`/rooms/${code}/join`);
+      const response = await api.post(`/rooms/${normalizedRoomCode}/join`);
       setRoom(response.data);
       setPlayers(response.data.players || []);
       navigate(`/room/${response.data.code}`);
