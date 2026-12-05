@@ -85,9 +85,10 @@ class DrawingServiceTest {
     }
 
     @Test
-    @DisplayName("isAuthorizedDrawer validates active drawer from game state")
+    @DisplayName("isAuthorizedDrawer validates active drawer during DRAWING phase")
     void testIsAuthorizedDrawerFromGameState() {
         when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(hashOperations.get("game:game-123:state", "phase")).thenReturn("DRAWING");
         when(hashOperations.get("game:game-123:state", "drawerGuestId")).thenReturn("drawer-1");
 
         boolean isAuthorized = drawingService.isAuthorizedDrawer("XK92TZ", "game-123", "drawer-1");
@@ -95,5 +96,14 @@ class DrawingServiceTest {
 
         assertThat(isAuthorized).isTrue();
         assertThat(isNotAuthorized).isFalse();
+    }
+
+    @Test
+    @DisplayName("isAuthorizedDrawer rejects drawing outside DRAWING phase")
+    void testIsAuthorizedDrawerRejectsOutsideDrawingPhase() {
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(hashOperations.get("game:game-123:state", "phase")).thenReturn("PICKING");
+
+        assertThat(drawingService.isAuthorizedDrawer("XK92TZ", "game-123", "drawer-1")).isFalse();
     }
 }

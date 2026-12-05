@@ -1,5 +1,6 @@
 package com.skribblepro.game.websocket;
 
+import com.skribblepro.game.service.GameService;
 import com.skribblepro.game.service.PresenceService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,9 +22,11 @@ public class WebSocketEventListener {
     private static final Pattern ROOM_PLAYERS_TOPIC = Pattern.compile("^/topic/room/([A-Za-z0-9]+)/players$");
 
     private final PresenceService presenceService;
+    private final GameService gameService;
 
-    public WebSocketEventListener(PresenceService presenceService) {
+    public WebSocketEventListener(PresenceService presenceService, GameService gameService) {
         this.presenceService = presenceService;
+        this.gameService = gameService;
     }
 
     @EventListener
@@ -40,6 +43,7 @@ public class WebSocketEventListener {
             if (roomCode != null && guestId != null) {
                 String color = (String) attributes.getOrDefault("guestColor", "#FF6B6B");
                 presenceService.handlePlayerConnected(roomCode, guestId, name, color);
+                gameService.onPlayerConnected(roomCode, guestId);
             }
         }
     }
@@ -63,6 +67,7 @@ public class WebSocketEventListener {
 
                     if (guestId != null && name != null) {
                         presenceService.handlePlayerConnected(roomCode, guestId, name, color);
+                        gameService.onPlayerConnected(roomCode, guestId);
                     } else {
                         presenceService.broadcastPlayers(roomCode);
                     }
@@ -87,6 +92,7 @@ public class WebSocketEventListener {
 
             if (roomCode != null && guestId != null) {
                 presenceService.handlePlayerDisconnected(roomCode, guestId);
+                gameService.onPlayerDisconnected(roomCode, guestId, name);
             }
         }
     }

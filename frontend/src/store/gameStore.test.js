@@ -3,14 +3,14 @@ import { useGameStore } from './gameStore';
 
 describe('gameStore (Zustand)', () => {
   beforeEach(() => {
-    localStorage.clear();
+    sessionStorage.clear();
     useGameStore.getState().clearSession();
     useGameStore.getState().setRoom(null);
     useGameStore.getState().setPlayers([]);
     useGameStore.getState().setGameState(null);
   });
 
-  it('should initialize with empty or null session when localStorage is clear', () => {
+  it('should initialize with empty or null session when sessionStorage is clear', () => {
     const session = useGameStore.getState().session;
     expect(session.sessionToken).toBeNull();
     expect(session.guestId).toBeNull();
@@ -18,7 +18,7 @@ describe('gameStore (Zustand)', () => {
     expect(session.color).toBe('#FF6B6B');
   });
 
-  it('should setSession and persist all fields to localStorage', () => {
+  it('should setSession and persist all fields to sessionStorage', () => {
     const newSession = {
       sessionToken: 'token-abc-123',
       guestId: 'guest-uuid-1',
@@ -31,14 +31,14 @@ describe('gameStore (Zustand)', () => {
     // Verify Zustand state
     expect(useGameStore.getState().session).toEqual(newSession);
 
-    // Verify localStorage persistence
-    expect(localStorage.getItem('skribblepro_session_token')).toBe('token-abc-123');
-    expect(localStorage.getItem('skribblepro_guest_id')).toBe('guest-uuid-1');
-    expect(localStorage.getItem('skribblepro_name')).toBe('PixelArtist');
-    expect(localStorage.getItem('skribblepro_color')).toBe('#4ECDC4');
+    // Verify sessionStorage persistence
+    expect(sessionStorage.getItem('skribblepro_session_token')).toBe('token-abc-123');
+    expect(sessionStorage.getItem('skribblepro_guest_id')).toBe('guest-uuid-1');
+    expect(sessionStorage.getItem('skribblepro_name')).toBe('PixelArtist');
+    expect(sessionStorage.getItem('skribblepro_color')).toBe('#4ECDC4');
   });
 
-  it('should clearSession and purge localStorage keys', () => {
+  it('should clearSession and purge sessionStorage keys', () => {
     const session = {
       sessionToken: 'token-xyz',
       guestId: 'guest-xyz',
@@ -47,14 +47,14 @@ describe('gameStore (Zustand)', () => {
     };
 
     useGameStore.getState().setSession(session);
-    expect(localStorage.getItem('skribblepro_session_token')).toBe('token-xyz');
+    expect(sessionStorage.getItem('skribblepro_session_token')).toBe('token-xyz');
 
     useGameStore.getState().clearSession();
 
     expect(useGameStore.getState().session.sessionToken).toBeNull();
     expect(useGameStore.getState().session.guestId).toBeNull();
-    expect(localStorage.getItem('skribblepro_session_token')).toBeNull();
-    expect(localStorage.getItem('skribblepro_guest_id')).toBeNull();
+    expect(sessionStorage.getItem('skribblepro_session_token')).toBeNull();
+    expect(sessionStorage.getItem('skribblepro_guest_id')).toBeNull();
   });
 
   it('should update room and players state', () => {
@@ -77,6 +77,17 @@ describe('gameStore (Zustand)', () => {
     useGameStore.getState().setGameState(mockGameState);
 
     expect(useGameStore.getState().gameState).toEqual(mockGameState);
+  });
+
+  it('should update wordPrompt and chatMessages correctly', () => {
+    useGameStore.getState().setWordPrompt({ choices: ['pizza', 'dragon', 'robot'], word: null, timeLeft: 15 });
+    expect(useGameStore.getState().wordPrompt.choices).toHaveLength(3);
+
+    useGameStore.getState().addChatMessage({ senderName: 'Bob', text: 'pizza', type: 'GUESS', pointsAwarded: 0 });
+    expect(useGameStore.getState().chatMessages).toHaveLength(1);
+
+    useGameStore.getState().clearChatMessages();
+    expect(useGameStore.getState().chatMessages).toHaveLength(0);
   });
 });
 

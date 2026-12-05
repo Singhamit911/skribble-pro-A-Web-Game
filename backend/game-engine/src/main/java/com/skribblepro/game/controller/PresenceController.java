@@ -1,5 +1,6 @@
 package com.skribblepro.game.controller;
 
+import com.skribblepro.game.service.GameService;
 import com.skribblepro.game.service.PresenceService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,9 +17,11 @@ public class PresenceController {
     private static final Logger log = LoggerFactory.getLogger(PresenceController.class);
 
     private final PresenceService presenceService;
+    private final GameService gameService;
 
-    public PresenceController(PresenceService presenceService) {
+    public PresenceController(PresenceService presenceService, GameService gameService) {
         this.presenceService = presenceService;
+        this.gameService = gameService;
     }
 
     @MessageMapping("/room/{roomCode}/ready")
@@ -46,9 +49,26 @@ public class PresenceController {
             if (guestId != null && name != null) {
                 log.info("Received explicit STOMP join for room [{}] from player '{}' ({})", roomCode, name, guestId);
                 presenceService.handlePlayerConnected(roomCode, guestId, name, color);
+                gameService.onPlayerConnected(roomCode, guestId);
                 return;
             }
         }
         log.warn("STOMP join rejected for room [{}]: missing session attributes", roomCode);
+    }
+
+    @MessageMapping("/room/{roomCode}/leave")
+    public void leaveRoom(@DestinationVariable String roomCode, SimpMessageHeaderAccessor headerAccessor) {
+        Map<String, Object> attributes = headerAccessor.getSessionAttributes();
+        if (attributes != null) {
+            String guestId = (String) attributes.get("guestId");
+            String name = (String) attributes.get("guestName");
+            if (guestId != null) {
+                log.info("Received explicit STOMP leave for room [{}] from player '{}' ({})", roomCode, name, guestId);
+                presenceService.handlePlayerDisconnected(roomCode, guestId);
+                gameService.handlePlayerLeft(roomCode, guestId, name);
+                return;
+            }
+        }
+        log.warn("STOMP leave rejected for room [{}]: missing guestId in session attributes", roomCode);
     }
 }

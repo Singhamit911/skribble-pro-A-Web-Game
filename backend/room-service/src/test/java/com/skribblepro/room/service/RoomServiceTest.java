@@ -376,4 +376,66 @@ class RoomServiceTest {
         assertThat(room.getStatus()).isEqualTo("FINISHED");
         verify(roomRepository).save(room);
     }
+
+    @Test
+    @DisplayName("createRoom: Rejects category exceeding 50 characters before caching to Redis")
+    void createRoom_TooLongCategory_ThrowsBadRequest() {
+        String tooLongCategory = "A".repeat(51);
+        CreateRoomRequest request = new CreateRoomRequest(3, 80, 8, tooLongCategory);
+
+        assertThatThrownBy(() -> roomService.createRoom("host-1", "Sangi", "#FF6B6B", request))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("50 characters");
+
+        verify(roomRepository, never()).save(any());
+        verify(redisTemplate, never()).opsForHash();
+    }
+
+    @Test
+    @DisplayName("getRoom: Safely decodes player names containing pipe delimiters")
+    void getRoom_DecodesPipeInName() {
+        String roomCode = "XK92TZ";
+        UUID roomId = UUID.randomUUID();
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(hashOperations.entries("room:" + roomCode)).thenReturn(Map.of(
+                "id", roomId.toString(),
+                "code", roomCode,
+                "hostGuestId", "host-1",
+                "hostName", "Al|Ice",
+                "status", "WAITING"
+        ));
+        when(hashOperations.entries("room:" + roomCode + ":players")).thenReturn(Map.of(
+                "host-1", "Al|Ice|#123456"
+        ));
+
+        RoomResponse response = roomService.getRoom(roomCode);
+
+        assertThat(response.players()).hasSize(1);
+        assertThat(response.players().get(0).name()).isEqualTo("Al|Ice");
+        assertThat(response.players().get(0).color()).isEqualTo("#123456");
+    }
+
+    @Test
+    @DisplayName("rehydrateIfActive restores WAITING rooms and skips FINISHED rooms")
+    void rehydrateIfActive_RespectsRoomStatus() {
+        UUID finishedId = UUID.randomUUID();
+        Room finished = new Room(finishedId, "FIN123", "host-1", "Alice", 3, 80, 8, "General");
+        finished.setStatus("FINISHED");
+        when(redisTemplate.hasKey("room:FIN123")).thenReturn(false);
+        when(roomRepository.findByCode("FIN123")).thenReturn(Optional.of(finished));
+
+        assertThat(roomService.rehydrateIfActive("FIN123")).isFalse();
+        verify(redisTemplate, never()).opsForHash();
+
+        UUID waitingId = UUID.randomUUID();
+        Room waiting = new Room(waitingId, "WAIT99", "host-1", "Alice", 3, 80, 8, "General");
+        waiting.setStatus("WAITING");
+        when(redisTemplate.hasKey("room:WAIT99")).thenReturn(false);
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(roomRepository.findByCode("WAIT99")).thenReturn(Optional.of(waiting));
+        when(roomPlayerRepository.findByIdRoomIdOrderByJoinedAtAsc(waitingId)).thenReturn(List.of());
+
+        assertThat(roomService.rehydrateIfActive("WAIT99")).isTrue();
+        verify(hashOperations).putAll(eq("room:WAIT99"), anyMap());
+    }
 }

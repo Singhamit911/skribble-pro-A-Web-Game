@@ -82,7 +82,13 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       WORD_SERVICE_HOST: word-service
+      ROOM_SERVICE_HOST: room-service
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-draw_destroy}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:

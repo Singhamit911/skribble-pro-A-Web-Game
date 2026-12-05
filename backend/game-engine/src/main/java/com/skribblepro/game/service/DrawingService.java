@@ -35,20 +35,24 @@ public class DrawingService {
     public void saveAndBroadcastStroke(String rawRoomCode, String gameId, StrokeEvent stroke) {
         if (rawRoomCode == null || stroke == null) return;
         String roomCode = rawRoomCode.trim().toUpperCase();
-        String effectiveGameId = (gameId != null && !gameId.isBlank()) ? gameId.trim() : roomCode;
-        String strokesKey = "game:" + effectiveGameId + ":strokes";
 
-        try {
-            if ("clear".equalsIgnoreCase(stroke.type())) {
-                clearStrokes(effectiveGameId);
-                log.info("Canvas cleared in room [{}] (game: {})", roomCode, effectiveGameId);
-            } else {
-                String strokeJson = objectMapper.writeValueAsString(stroke);
-                redisTemplate.opsForList().rightPush(strokesKey, strokeJson);
-                redisTemplate.expire(strokesKey, STROKES_TTL);
+        // Persist strokes only under an active UUID gameId (never mix roomCode into game:* keys)
+        if (gameId != null && !gameId.isBlank()) {
+            String cleanGameId = gameId.trim();
+            String strokesKey = "game:" + cleanGameId + ":strokes";
+
+            try {
+                if ("clear".equalsIgnoreCase(stroke.type())) {
+                    clearStrokes(cleanGameId);
+                    log.info("Canvas cleared in room [{}] (game: {})", roomCode, cleanGameId);
+                } else {
+                    String strokeJson = objectMapper.writeValueAsString(stroke);
+                    redisTemplate.opsForList().rightPush(strokesKey, strokeJson);
+                    redisTemplate.expire(strokesKey, STROKES_TTL);
+                }
+            } catch (JsonProcessingException e) {
+                log.error("Failed to serialize StrokeEvent for room [{}]", roomCode, e);
             }
-        } catch (JsonProcessingException e) {
-            log.error("Failed to serialize StrokeEvent for room [{}]", roomCode, e);
         }
 
         // Broadcast to all room subscribers on /topic/room/{roomCode}/strokes
@@ -83,20 +87,16 @@ public class DrawingService {
     public boolean isAuthorizedDrawer(String rawRoomCode, String gameId, String guestId) {
         if (guestId == null || guestId.isBlank()) return false;
 
-        // 1. Check game state in Redis if gameId is present
         if (gameId != null && !gameId.isBlank()) {
-            String drawerGuestId = (String) redisTemplate.opsForHash().get("game:" + gameId.trim() + ":state", "drawerGuestId");
+            String stateKey = "game:" + gameId.trim() + ":state";
+            String phase = (String) redisTemplate.opsForHash().get(stateKey, "phase");
+            // When phase is tracked, drawing is only permitted during DRAWING phase
+            if (phase != null && !phase.isBlank() && !"DRAWING".equalsIgnoreCase(phase)) {
+                return false;
+            }
+            String drawerGuestId = (String) redisTemplate.opsForHash().get(stateKey, "drawerGuestId");
             if (drawerGuestId != null && !drawerGuestId.isBlank()) {
                 return guestId.equals(drawerGuestId);
-            }
-        }
-
-        // 2. Fallback: check room host in Redis
-        if (rawRoomCode != null && !rawRoomCode.isBlank()) {
-            String roomCode = rawRoomCode.trim().toUpperCase();
-            String hostGuestId = (String) redisTemplate.opsForHash().get("room:" + roomCode, "hostGuestId");
-            if (hostGuestId != null && !hostGuestId.isBlank()) {
-                return guestId.equals(hostGuestId);
             }
         }
 

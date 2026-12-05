@@ -9,9 +9,9 @@ const api = axios.create({
   }
 });
 
-// Automatically inject session token if available
+// Automatically inject current tab's session token if available
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('skribblepro_session_token');
+  const token = useGameStore.getState().session?.sessionToken || sessionStorage.getItem('skribblepro_session_token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }

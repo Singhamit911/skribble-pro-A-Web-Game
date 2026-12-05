@@ -5,9 +5,15 @@ public record RoomPlayerDto(
     String name,
     String color,
     boolean isHost,
-    boolean ready
+    boolean ready,
+    int score,
+    boolean hasGuessed
 ) {
     public RoomPlayerDto(String guestId, String name, String color, boolean isHost) {
-        this(guestId, name, color, isHost, false);
+        this(guestId, name, color, isHost, false, 0, false);
+    }
+
+    public RoomPlayerDto(String guestId, String name, String color, boolean isHost, boolean ready) {
+        this(guestId, name, color, isHost, ready, 0, false);
     }
 }

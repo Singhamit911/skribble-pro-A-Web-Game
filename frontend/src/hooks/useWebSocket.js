@@ -39,7 +39,13 @@ export function useWebSocket(roomCode) {
       if (subscription?.unsubscribe) {
         subscription.unsubscribe();
       }
-      socketService.disconnect();
+      // Keep socket alive under StrictMode remounts or when entering the active Game arena
+      const currentPath = typeof window !== 'undefined' ? window.location.pathname.toUpperCase() : '';
+      const stillInRoom = currentPath === `/ROOM/${normalizedRoomCode}`;
+      const enteringGameArena = currentPath.startsWith('/GAME/');
+      if (!stillInRoom && !enteringGameArena) {
+        socketService.disconnect();
+      }
       setIsConnected(false);
     };
   }, [roomCode, session?.sessionToken, setPlayers]);

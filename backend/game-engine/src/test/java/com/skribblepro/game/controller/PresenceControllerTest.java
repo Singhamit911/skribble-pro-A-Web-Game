@@ -1,5 +1,6 @@
 package com.skribblepro.game.controller;
 
+import com.skribblepro.game.service.GameService;
 import com.skribblepro.game.service.PresenceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,13 +23,16 @@ class PresenceControllerTest {
     private PresenceService presenceService;
 
     @Mock
+    private GameService gameService;
+
+    @Mock
     private SimpMessageHeaderAccessor headerAccessor;
 
     private PresenceController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new PresenceController(presenceService);
+        controller = new PresenceController(presenceService, gameService);
     }
 
     @Test
@@ -55,5 +59,20 @@ class PresenceControllerTest {
         controller.joinRoom("XK92TZ", headerAccessor);
 
         verify(presenceService).handlePlayerConnected("XK92TZ", "guest-456", "Bob", "#4ECDC4");
+        verify(gameService).onPlayerConnected("XK92TZ", "guest-456");
+    }
+
+    @Test
+    @DisplayName("leaveRoom notifies PresenceService and GameService immediately")
+    void testLeaveRoom() {
+        Map<String, Object> sessionAttributes = new HashMap<>();
+        sessionAttributes.put("guestId", "guest-123");
+        sessionAttributes.put("guestName", "Alice");
+        when(headerAccessor.getSessionAttributes()).thenReturn(sessionAttributes);
+
+        controller.leaveRoom("XK92TZ", headerAccessor);
+
+        verify(presenceService).handlePlayerDisconnected("XK92TZ", "guest-123");
+        verify(gameService).handlePlayerLeft("XK92TZ", "guest-123", "Alice");
     }
 }

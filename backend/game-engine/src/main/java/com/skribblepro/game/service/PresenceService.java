@@ -3,6 +3,7 @@ package com.skribblepro.game.service;
 import com.skribblepro.dto.room.RoomPlayerDto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class PresenceService {
@@ -21,10 +23,19 @@ public class PresenceService {
 
     private final StringRedisTemplate redisTemplate;
     private final SimpMessagingTemplate messagingTemplate;
+    private final RoomClientService roomClientService;
 
     public PresenceService(StringRedisTemplate redisTemplate, SimpMessagingTemplate messagingTemplate) {
+        this(redisTemplate, messagingTemplate, null);
+    }
+
+    @Autowired
+    public PresenceService(StringRedisTemplate redisTemplate,
+                           SimpMessagingTemplate messagingTemplate,
+                           RoomClientService roomClientService) {
         this.redisTemplate = redisTemplate;
         this.messagingTemplate = messagingTemplate;
+        this.roomClientService = roomClientService;
     }
 
     public List<RoomPlayerDto> getPlayers(String rawRoomCode) {
@@ -38,24 +49,41 @@ public class PresenceService {
         Map<Object, Object> playersData = redisTemplate.opsForHash().entries(playersKey);
         Map<Object, Object> readyData = redisTemplate.opsForHash().entries(readyKey);
 
+        var valueOps = redisTemplate.opsForValue();
+        String activeGameId = valueOps != null ? valueOps.get("room:" + roomCode + ":gameId") : null;
+        var setOps = (activeGameId != null && !activeGameId.isBlank()) ? redisTemplate.opsForSet() : null;
+        Set<String> guessedSet = setOps != null ? setOps.members("game:" + activeGameId + ":guessed") : Set.of();
+
+        var zSetOps = (activeGameId != null && !activeGameId.isBlank()) ? redisTemplate.opsForZSet() : null;
+
         List<RoomPlayerDto> players = new ArrayList<>();
         if (playersData != null && !playersData.isEmpty()) {
             for (Map.Entry<Object, Object> entry : playersData.entrySet()) {
                 String guestId = (String) entry.getKey();
                 String val = (String) entry.getValue();
-                String[] parts = val.split("\\|", 2);
-                String name = parts.length > 0 ? parts[0] : "Player";
-                String color = parts.length > 1 ? parts[1] : "#FF6B6B";
+                PlayerMetaParser.ParsedPlayer parsed = PlayerMetaParser.parse(val, "Player", "#FF6B6B");
+                String name = parsed.name();
+                String color = parsed.color();
                 boolean isHost = guestId.equals(hostGuestId);
                 // Host is implicitly ready, other players rely on ready map
                 boolean ready = isHost || (readyData != null && "true".equalsIgnoreCase((String) readyData.get(guestId)));
 
-                players.add(new RoomPlayerDto(guestId, name, color, isHost, ready));
+                int score = 0;
+                if (zSetOps != null) {
+                    Double scoreVal = zSetOps.score("game:" + activeGameId + ":scores", guestId);
+                    if (scoreVal != null) {
+                        score = scoreVal.intValue();
+                    }
+                }
+                boolean hasGuessed = guessedSet != null && guessedSet.contains(guestId);
+
+                players.add(new RoomPlayerDto(guestId, name, color, isHost, ready, score, hasGuessed));
             }
         }
 
-        // Host first, then alphabetically by name
-        players.sort(Comparator.comparing(RoomPlayerDto::isHost).reversed()
+        // Highest score first, then host first, then alphabetically by name
+        players.sort(Comparator.comparingInt(RoomPlayerDto::score).reversed()
+                .thenComparing(Comparator.comparing(RoomPlayerDto::isHost).reversed())
                 .thenComparing(RoomPlayerDto::name, String.CASE_INSENSITIVE_ORDER));
         return players;
     }
@@ -74,10 +102,13 @@ public class PresenceService {
         String roomKey = "room:" + roomCode;
         String playersKey = "room:" + roomCode + ":players";
 
-        // Check if room exists in Redis
+        // Check if room exists in Redis (rehydrate from Postgres if sole host reconnected to an active waiting room)
         if (Boolean.FALSE.equals(redisTemplate.hasKey(roomKey))) {
-            log.warn("Player ({}) attempted to connect to non-existent room [{}]", guestId, roomCode);
-            return;
+            boolean rehydrated = roomClientService != null && roomClientService.rehydrateRoomIfActive(roomCode);
+            if (!rehydrated && Boolean.FALSE.equals(redisTemplate.hasKey(roomKey))) {
+                log.warn("Player ({}) attempted to connect to non-existent room [{}]", guestId, roomCode);
+                return;
+            }
         }
 
         redisTemplate.opsForHash().put(playersKey, guestId, name + "|" + color);
@@ -88,6 +119,9 @@ public class PresenceService {
         redisTemplate.expire(roomKey, ROOM_TTL);
 
         log.info("Player '{}' ({}) connected to room [{}]. Total in room: {}", name, guestId, roomCode, currentPlayers.size());
+        if (roomClientService != null) {
+            roomClientService.syncPlayerConnected(roomCode, guestId, name, color);
+        }
         broadcastPlayers(roomCode);
     }
 
@@ -118,19 +152,33 @@ public class PresenceService {
         Map<Object, Object> remaining = redisTemplate.opsForHash().entries(playersKey);
 
         if (remaining == null || remaining.isEmpty()) {
-            log.info("Room [{}] is now empty after player ({}) disconnected. Cleaning up Redis state.", roomCode, guestId);
+            String roomStatus = (String) redisTemplate.opsForHash().get(roomKey, "status");
+            if ("IN_PROGRESS".equalsIgnoreCase(roomStatus)) {
+                log.info("Room [{}] has 0 active lobby sockets during IN_PROGRESS game; preserving Redis state.", roomCode);
+                redisTemplate.expire(roomKey, ROOM_TTL);
+                if (roomClientService != null) {
+                    roomClientService.syncPlayerDisconnected(roomCode, guestId, null, null, false);
+                }
+                return;
+            }
+            log.info("Room [{}] has 0 remaining players after disconnect ({}). Cleaning up transient Redis keys while keeping WAITING room in DB.", roomCode, guestId);
             redisTemplate.delete(roomKey);
             redisTemplate.delete(playersKey);
             redisTemplate.delete(readyKey);
+            if (roomClientService != null) {
+                roomClientService.syncPlayerDisconnected(roomCode, guestId, null, null, false);
+            }
             return;
         }
 
         String hostGuestId = (String) redisTemplate.opsForHash().get(roomKey, "hostGuestId");
+        String newHostId = null;
+        String newHostName = null;
         if (guestId.equals(hostGuestId)) {
             // Elect new host
             Map.Entry<Object, Object> nextHost = remaining.entrySet().iterator().next();
-            String newHostId = (String) nextHost.getKey();
-            String newHostName = ((String) nextHost.getValue()).split("\\|")[0];
+            newHostId = (String) nextHost.getKey();
+            newHostName = PlayerMetaParser.parse((String) nextHost.getValue(), "Host", "#FF6B6B").name();
 
             redisTemplate.opsForHash().put(roomKey, "hostGuestId", newHostId);
             redisTemplate.opsForHash().put(roomKey, "hostName", newHostName);
@@ -140,6 +188,10 @@ public class PresenceService {
         redisTemplate.opsForHash().put(roomKey, "playerCount", String.valueOf(remaining.size()));
         redisTemplate.expire(roomKey, ROOM_TTL);
         redisTemplate.expire(playersKey, ROOM_TTL);
+
+        if (roomClientService != null) {
+            roomClientService.syncPlayerDisconnected(roomCode, guestId, newHostId, newHostName, false);
+        }
 
         log.info("Player ({}) disconnected from room [{}]. Remaining players: {}", guestId, roomCode, remaining.size());
         broadcastPlayers(roomCode);

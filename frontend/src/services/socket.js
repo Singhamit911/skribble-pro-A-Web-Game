@@ -4,9 +4,13 @@ class SocketService {
   constructor() {
     this.client = null;
     this.subscriptions = new Map();
+    this.listeners = new Set();
     this.connected = false;
     this.currentRoom = null;
     this.currentToken = null;
+    this.onConnectCallback = null;
+    this.onErrorCallback = null;
+    this.onDisconnectCallback = null;
   }
 
   getBrokerUrl(token, roomCode) {
@@ -21,78 +25,121 @@ class SocketService {
   }
 
   connect({ token, roomCode, onConnect, onError, onDisconnect }) {
-    if (this.client && this.client.active) {
-      if (this.currentRoom === roomCode && this.currentToken === token) {
-        if (onConnect && this.connected) onConnect();
-        return;
+    if (this.client && this.client.active && this.currentRoom === roomCode && this.currentToken === token) {
+      this.onConnectCallback = onConnect || null;
+      this.onErrorCallback = onError || null;
+      this.onDisconnectCallback = onDisconnect || null;
+      if (this.onConnectCallback && this.connected) {
+        this.onConnectCallback();
       }
+      return;
+    }
+
+    if (this.client && this.client.active) {
       this.disconnect();
     }
 
     this.currentRoom = roomCode;
     this.currentToken = token;
+    this.onConnectCallback = onConnect || null;
+    this.onErrorCallback = onError || null;
+    this.onDisconnectCallback = onDisconnect || null;
 
     const brokerURL = this.getBrokerUrl(token, roomCode);
 
-    this.client = new Client({
+    const client = new Client({
       brokerURL,
-      reconnectDelay: 3000,
+      reconnectDelay: 1000,
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
       onConnect: (receipt) => {
+        if (this.client !== client) return;
         this.connected = true;
-        if (onConnect) onConnect(receipt);
+        this._resubscribeAll();
+        if (this.onConnectCallback) this.onConnectCallback(receipt);
       },
       onStompError: (frame) => {
+        if (this.client !== client) return;
         console.error('[STOMP Error]', frame.headers['message'], frame.body);
-        if (onError) onError(frame);
+        if (this.onErrorCallback) this.onErrorCallback(frame);
       },
       onWebSocketClose: (event) => {
+        if (this.client !== client) return;
         this.connected = false;
-        if (onDisconnect) onDisconnect(event);
+        this.subscriptions.clear();
+        this.listeners.forEach((entry) => {
+          entry.stompSub = null;
+        });
+        if (this.onDisconnectCallback) this.onDisconnectCallback(event);
       }
     });
 
-    this.client.activate();
+    this.client = client;
+    client.activate();
+  }
+
+  _resubscribeAll() {
+    this.subscriptions.clear();
+    this.listeners.forEach((entry) => {
+      if (!entry.cancelled) {
+        this._activateSubscription(entry);
+      }
+    });
+  }
+
+  _activateSubscription(entry) {
+    if (!this.client || !this.connected || entry.cancelled) {
+      return;
+    }
+    if (entry.stompSub) {
+      try {
+        entry.stompSub.unsubscribe();
+      } catch (_) {}
+    }
+    const stompSub = this.client.subscribe(entry.topic, (message) => {
+      if (entry.cancelled) return;
+      try {
+        const data = JSON.parse(message.body);
+        entry.callback(data);
+      } catch (e) {
+        entry.callback(message.body);
+      }
+    });
+    entry.stompSub = stompSub;
+    this.subscriptions.set(entry.id, stompSub);
+  }
+
+  _removeListener(entry) {
+    entry.cancelled = true;
+    this.listeners.delete(entry);
+    if (entry.stompSub) {
+      try {
+        entry.stompSub.unsubscribe();
+      } catch (_) {}
+      entry.stompSub = null;
+    }
+    this.subscriptions.delete(entry.id);
   }
 
   subscribe(topic, callback) {
     if (!this.client) return null;
 
-    if (this.connected && this.client.connected) {
-      const sub = this.client.subscribe(topic, (message) => {
-        try {
-          const data = JSON.parse(message.body);
-          callback(data);
-        } catch (e) {
-          callback(message.body);
-        }
-      });
-      this.subscriptions.set(topic, sub);
-      return sub;
-    }
-
-    const previousOnConnect = this.client.onConnect;
-    this.client.onConnect = (receipt) => {
-      if (previousOnConnect) previousOnConnect(receipt);
-      const sub = this.client.subscribe(topic, (message) => {
-        try {
-          const data = JSON.parse(message.body);
-          callback(data);
-        } catch (e) {
-          callback(message.body);
-        }
-      });
-      this.subscriptions.set(topic, sub);
+    const entry = {
+      id: Symbol(topic),
+      topic,
+      callback,
+      stompSub: null,
+      cancelled: false
     };
+    this.listeners.add(entry);
+
+    if (this.connected && this.client.connected) {
+      this._activateSubscription(entry);
+    }
 
     return {
       unsubscribe: () => {
-        const sub = this.subscriptions.get(topic);
-        if (sub) {
-          sub.unsubscribe();
-          this.subscriptions.delete(topic);
-        }
+        this._removeListener(entry);
       }
     };
   }
@@ -103,33 +150,56 @@ class SocketService {
         destination,
         body: typeof body === 'string' ? body : JSON.stringify(body)
       });
-    } else {
-      console.warn('[STOMP] Cannot send message, client not connected:', destination);
+      return true;
     }
+    console.warn('[STOMP] Cannot send message, client not connected:', destination);
+    return false;
   }
 
   unsubscribe(topic) {
-    const sub = this.subscriptions.get(topic);
-    if (sub) {
-      sub.unsubscribe();
+    this.listeners.forEach((entry) => {
+      if (entry.topic === topic) {
+        this._removeListener(entry);
+      }
+    });
+    const directSub = this.subscriptions.get(topic);
+    if (directSub) {
+      try {
+        directSub.unsubscribe();
+      } catch (_) {}
       this.subscriptions.delete(topic);
     }
   }
 
   disconnect() {
-    if (this.client) {
-      this.subscriptions.forEach((sub) => {
+    this.listeners.forEach((entry) => {
+      entry.cancelled = true;
+      if (entry.stompSub) {
         try {
-          sub.unsubscribe();
+          entry.stompSub.unsubscribe();
         } catch (_) {}
-      });
-      this.subscriptions.clear();
+        entry.stompSub = null;
+      }
+    });
+    this.listeners.clear();
+
+    this.subscriptions.forEach((sub) => {
+      try {
+        sub.unsubscribe();
+      } catch (_) {}
+    });
+    this.subscriptions.clear();
+
+    if (this.client) {
       this.client.deactivate();
       this.client = null;
-      this.connected = false;
-      this.currentRoom = null;
-      this.currentToken = null;
     }
+    this.connected = false;
+    this.currentRoom = null;
+    this.currentToken = null;
+    this.onConnectCallback = null;
+    this.onErrorCallback = null;
+    this.onDisconnectCallback = null;
   }
 }
 

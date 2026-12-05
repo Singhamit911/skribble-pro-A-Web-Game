@@ -4,10 +4,22 @@ import api from '../services/api';
 
 const BG_COLOR = '#0F172A'; // Slate-900 canvas background
 
-export function useCanvas({ isDrawer, roomCode, gameId }) {
+export function toCanvasCoordinates(clientX, clientY, rect, canvasWidth, canvasHeight) {
+  const scaleX = rect.width > 0 ? canvasWidth / rect.width : 1;
+  const scaleY = rect.height > 0 ? canvasHeight / rect.height : 1;
+
+  return {
+    x: (clientX - rect.left) * scaleX,
+    y: (clientY - rect.top) * scaleY
+  };
+}
+
+export function useCanvas({ isDrawer, phase, currentRound, roomCode, gameId }) {
   const canvasRef = useRef(null);
   const isDrawingRef = useRef(false);
   const lastPosRef = useRef({ x: 0, y: 0 });
+  const clearEpochRef = useRef(0);
+  const canDraw = isDrawer && (!phase || phase === 'DRAWING');
 
   const [color, setColor] = useState('#FFFFFF');
   const [brushSize, setBrushSize] = useState(6);
@@ -49,10 +61,16 @@ export function useCanvas({ isDrawer, roomCode, gameId }) {
     if (!gameId) return;
 
     let isMounted = true;
+    const fetchEpoch = clearEpochRef.current;
     const fetchHistory = async () => {
       try {
         const response = await api.get(`/games/${gameId}/strokes`);
-        if (isMounted && canvasRef.current && Array.isArray(response.data)) {
+        if (
+          isMounted
+          && clearEpochRef.current === fetchEpoch
+          && canvasRef.current
+          && Array.isArray(response.data)
+        ) {
           const canvas = canvasRef.current;
           const ctx = canvas.getContext('2d');
 
@@ -91,6 +109,7 @@ export function useCanvas({ isDrawer, roomCode, gameId }) {
       const ctx = canvas.getContext('2d');
 
       if (stroke.type === 'clear') {
+        clearEpochRef.current += 1;
         clearLocalCanvas();
       } else {
         const x1 = stroke.x1 * canvas.width;
@@ -114,27 +133,26 @@ export function useCanvas({ isDrawer, roomCode, gameId }) {
     };
   }, [roomCode, drawSegment, clearLocalCanvas]);
 
-  // Coordinates helper (extracts x, y relative to canvas bounding client rect)
+  // Coordinates helper (maps CSS client pixels into canvas internal bitmap coordinates)
   const getCoordinates = (e) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
+    const point = (e.touches && e.touches.length > 0) ? e.touches[0] : e;
 
-    if (e.touches && e.touches.length > 0) {
-      return {
-        x: e.touches[0].clientX - rect.left,
-        y: e.touches[0].clientY - rect.top
-      };
-    }
-
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top
-    };
+    return toCanvasCoordinates(point.clientX, point.clientY, rect, canvas.width, canvas.height);
   };
 
+  // Clear local canvas at the beginning of each new round
+  useEffect(() => {
+    if (phase === 'PICKING') {
+      clearEpochRef.current += 1;
+      clearLocalCanvas();
+    }
+  }, [phase, currentRound, clearLocalCanvas]);
+
   const startDrawing = (e) => {
-    if (!isDrawer) return;
+    if (!canDraw) return;
     e.preventDefault();
     const pos = getCoordinates(e);
     isDrawingRef.current = true;
@@ -142,7 +160,7 @@ export function useCanvas({ isDrawer, roomCode, gameId }) {
   };
 
   const draw = (e) => {
-    if (!isDrawer || !isDrawingRef.current) return;
+    if (!canDraw || !isDrawingRef.current) return;
     e.preventDefault();
 
     const canvas = canvasRef.current;
@@ -184,7 +202,7 @@ export function useCanvas({ isDrawer, roomCode, gameId }) {
   };
 
   const sendClear = () => {
-    if (!isDrawer || !roomCode) return;
+    if (!canDraw || !roomCode) return;
     const normalizedRoomCode = roomCode.toUpperCase();
     socketService.send(`/app/room/${normalizedRoomCode}/draw`, {
       x1: 0,

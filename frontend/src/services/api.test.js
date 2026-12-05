@@ -5,7 +5,7 @@ import socketService from './socket';
 
 describe('API service (Axios interceptors)', () => {
   beforeEach(() => {
-    localStorage.clear();
+    sessionStorage.clear();
     useGameStore.getState().clearSession();
     useGameStore.getState().setRoom(null);
     useGameStore.getState().setPlayers([]);
@@ -14,7 +14,6 @@ describe('API service (Axios interceptors)', () => {
   });
 
   it('should not attach Authorization header if session token is absent', () => {
-    // Invoke request interceptor directly
     const interceptor = api.interceptors.request.handlers[0].fulfilled;
     const config = { headers: {} };
 
@@ -22,14 +21,29 @@ describe('API service (Axios interceptors)', () => {
     expect(modifiedConfig.headers.Authorization).toBeUndefined();
   });
 
-  it('should automatically attach Authorization Bearer token when stored in localStorage', () => {
-    localStorage.setItem('skribblepro_session_token', 'test-token-777');
+  it('should automatically attach Authorization Bearer token from current tab session', () => {
+    useGameStore.getState().setSession({
+      sessionToken: 'test-token-777',
+      guestId: 'guest-777',
+      name: 'Alice',
+      color: '#FF6B6B'
+    });
 
     const interceptor = api.interceptors.request.handlers[0].fulfilled;
     const config = { headers: {} };
 
     const modifiedConfig = interceptor(config);
     expect(modifiedConfig.headers.Authorization).toBe('Bearer test-token-777');
+  });
+
+  it('should fall back to sessionStorage token when store session token is missing', () => {
+    sessionStorage.setItem('skribblepro_session_token', 'fallback-token-888');
+
+    const interceptor = api.interceptors.request.handlers[0].fulfilled;
+    const config = { headers: {} };
+
+    const modifiedConfig = interceptor(config);
+    expect(modifiedConfig.headers.Authorization).toBe('Bearer fallback-token-888');
   });
 
   it('should pass through successful responses unchanged', () => {
@@ -57,7 +71,7 @@ describe('API service (Axios interceptors)', () => {
     await expect(errorInterceptor(unauthorizedError)).rejects.toBe(unauthorizedError);
 
     expect(useGameStore.getState().session.sessionToken).toBeNull();
-    expect(localStorage.getItem('skribblepro_session_token')).toBeNull();
+    expect(sessionStorage.getItem('skribblepro_session_token')).toBeNull();
     expect(useGameStore.getState().room).toBeNull();
     expect(useGameStore.getState().players).toEqual([]);
     expect(useGameStore.getState().gameState).toBeNull();
@@ -79,8 +93,7 @@ describe('API service (Axios interceptors)', () => {
     await expect(errorInterceptor(notFoundError)).rejects.toBe(notFoundError);
 
     expect(useGameStore.getState().session.sessionToken).toBe('valid-token');
-    expect(localStorage.getItem('skribblepro_session_token')).toBe('valid-token');
+    expect(sessionStorage.getItem('skribblepro_session_token')).toBe('valid-token');
     expect(disconnectSpy).not.toHaveBeenCalled();
   });
 });
-

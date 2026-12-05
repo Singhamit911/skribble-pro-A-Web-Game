@@ -2,6 +2,8 @@ package com.skribblepro.game.controller;
 
 import com.skribblepro.dto.StrokeEvent;
 import com.skribblepro.dto.game.GameSummaryResponse;
+import com.skribblepro.dto.game.PlayerScoreDto;
+import com.skribblepro.dto.game.WordPromptMessage;
 import com.skribblepro.game.service.DrawingService;
 import com.skribblepro.game.service.GameService;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +61,31 @@ class GameControllerTest {
         assertThatThrownBy(() -> controller.startGame("XK92TZ", null))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Missing X-Guest-Id header");
+    }
+
+    @Test
+    @DisplayName("getDrawerWord returns private prompt when X-Guest-Id is provided")
+    void testGetDrawerWord() {
+        WordPromptMessage prompt = new WordPromptMessage(List.of("pizza", "dragon", "robot"), null, 15);
+        when(gameService.getDrawerWordPrompt("game-123", "drawer-1")).thenReturn(prompt);
+
+        ResponseEntity<WordPromptMessage> response = controller.getDrawerWord("game-123", "drawer-1");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().choices()).containsExactly("pizza", "dragon", "robot");
+    }
+
+    @Test
+    @DisplayName("getScores returns sorted leaderboard")
+    void testGetScores() {
+        List<PlayerScoreDto> scores = List.of(new PlayerScoreDto("p1", "Alice", "#FF6B6B", 950, 1));
+        when(gameService.getScores("game-123")).thenReturn(scores);
+
+        ResponseEntity<List<PlayerScoreDto>> response = controller.getScores("game-123");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).hasSize(1);
     }
 
     @Test

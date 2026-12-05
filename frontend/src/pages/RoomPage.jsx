@@ -53,19 +53,26 @@ export default function RoomPage() {
     };
   }, [roomCode, setRoom, setPlayers]);
 
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(roomCode.toUpperCase());
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(roomCode.toUpperCase());
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.warn('Failed to copy room code:', err);
+      setCopied(false);
+    }
   };
 
   const handleLeaveRoom = async () => {
     setLeaving(true);
     try {
+      socketService.send(`/app/room/${roomCode.toUpperCase()}/leave`, {});
       await api.delete(`/rooms/${roomCode.toUpperCase()}/leave`);
     } catch (err) {
       console.warn('Error while leaving room:', err);
     } finally {
+      socketService.disconnect();
       setRoom(null);
       setPlayers([]);
       navigate('/lobby');
@@ -76,7 +83,7 @@ export default function RoomPage() {
   useEffect(() => {
     if (!roomCode) return;
     const sub = socketService.subscribe(`/topic/room/${roomCode.toUpperCase()}/game-state`, (gameState) => {
-      if (gameState?.gameId) {
+      if (gameState?.gameId && gameState.phase !== 'GAME_OVER') {
         navigate(`/game/${gameState.gameId}`);
       }
     });

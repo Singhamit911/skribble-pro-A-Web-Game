@@ -2,6 +2,8 @@ package com.skribblepro.game.controller;
 
 import com.skribblepro.dto.StrokeEvent;
 import com.skribblepro.dto.game.GameSummaryResponse;
+import com.skribblepro.dto.game.PlayerScoreDto;
+import com.skribblepro.dto.game.WordPromptMessage;
 import com.skribblepro.game.service.DrawingService;
 import com.skribblepro.game.service.GameService;
 import org.slf4j.Logger;
@@ -52,6 +54,23 @@ public class GameController {
     public ResponseEntity<GameSummaryResponse> getGame(@PathVariable String gameId) {
         log.debug("REST GET /games/{}", gameId);
         return ResponseEntity.ok(gameService.getGame(gameId));
+    }
+
+    @GetMapping("/{gameId}/word")
+    public ResponseEntity<WordPromptMessage> getDrawerWord(
+            @PathVariable String gameId,
+            @RequestHeader(value = "X-Guest-Id", required = false) String guestId) {
+
+        if (guestId == null || guestId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing X-Guest-Id header");
+        }
+        return ResponseEntity.ok(gameService.getDrawerWordPrompt(gameId, guestId));
+    }
+
+    @GetMapping("/{gameId}/scores")
+    public ResponseEntity<List<PlayerScoreDto>> getScores(@PathVariable String gameId) {
+        log.debug("REST GET /games/{}/scores", gameId);
+        return ResponseEntity.ok(gameService.getScores(gameId));
     }
 
     @GetMapping("/{gameId}/strokes")

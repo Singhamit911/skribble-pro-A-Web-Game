@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import useCanvas from '../../hooks/useCanvas';
 import DrawingToolbar from './DrawingToolbar';
 
-export default function Canvas({ isDrawer, roomCode, gameId, drawerName }) {
+export default function Canvas({ isDrawer, phase = 'DRAWING', currentRound = 1, roomCode, gameId, drawerName, children }) {
   const {
     canvasRef,
     startDrawing,
@@ -16,7 +16,9 @@ export default function Canvas({ isDrawer, roomCode, gameId, drawerName }) {
     setIsEraser,
     sendClear,
     errorMessage
-  } = useCanvas({ isDrawer, roomCode, gameId });
+  } = useCanvas({ isDrawer, phase, currentRound, roomCode, gameId });
+
+  const canDraw = isDrawer && phase === 'DRAWING';
 
   // Initialize canvas background once mounted
   useEffect(() => {
@@ -28,11 +30,18 @@ export default function Canvas({ isDrawer, roomCode, gameId, drawerName }) {
   }, [canvasRef]);
 
   return (
-    <div className="space-y-4 w-full max-w-4xl mx-auto">
+    <div className="space-y-3 w-full">
       {/* Top Banner Status */}
-      <div className="flex items-center justify-between text-xs font-semibold px-2">
+      <div className="flex items-center justify-between text-xs font-semibold px-1">
         <div className="flex items-center gap-2">
-          {isDrawer ? (
+          {phase === 'PICKING' ? (
+            <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center gap-1.5">
+              <span>🤔</span>
+              <span>
+                {isDrawer ? 'Pick a word to begin drawing!' : `${drawerName || 'Drawer'} is choosing a word...`}
+              </span>
+            </span>
+          ) : isDrawer ? (
             <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center gap-1.5">
               <span>✏️</span>
               <span>You are the Drawer! Draw for everyone to guess.</span>
@@ -52,7 +61,7 @@ export default function Canvas({ isDrawer, roomCode, gameId, drawerName }) {
         )}
       </div>
 
-      {/* Canvas Board */}
+      {/* Canvas Board + Phase Overlays */}
       <div className="relative rounded-2xl overflow-hidden border-2 border-slate-700 bg-slate-900 shadow-2xl">
         <canvas
           ref={canvasRef}
@@ -66,20 +75,23 @@ export default function Canvas({ isDrawer, roomCode, gameId, drawerName }) {
           onTouchMove={draw}
           onTouchEnd={stopDrawing}
           className={`w-full aspect-[16/10] block touch-none ${
-            isDrawer ? 'cursor-crosshair' : 'pointer-events-none cursor-not-allowed select-none'
+            canDraw ? 'cursor-crosshair' : 'pointer-events-none cursor-not-allowed select-none'
           }`}
         />
 
+        {/* Overlay Modals (Word Pick or Round Reveal) */}
+        {children}
+
         {/* Guesser Overlay Indicator */}
-        {!isDrawer && (
+        {!canDraw && phase === 'DRAWING' && (
           <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 pointer-events-none backdrop-blur-sm">
             Live Streamed • Guessing Mode
           </div>
         )}
       </div>
 
-      {/* Drawing Toolbar (Drawer Only) */}
-      {isDrawer && (
+      {/* Drawing Toolbar (Active Drawer Only) */}
+      {canDraw && (
         <DrawingToolbar
           color={color}
           setColor={setColor}

@@ -21,11 +21,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry registry) {
-        // In-memory message broker for broadcasting to subscribers (/topic) and direct messages (/user)
-        registry.enableSimpleBroker("/topic", "/user");
+        // In-memory message broker for broadcasts (/topic) and resolved private user queues (/queue)
+        registry.enableSimpleBroker("/topic", "/queue");
         // Prefix for messages sent from clients targeting @MessageMapping handlers
         registry.setApplicationDestinationPrefixes("/app");
-        // Prefix for user-specific queues
+        // Prefix for user-specific destinations (/user/queue/* -> /queue/*-user{sessionId})
         registry.setUserDestinationPrefix("/user");
     }
 

@@ -20,6 +20,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -163,5 +164,46 @@ class PresenceServiceTest {
         verify(redisTemplate).delete("room:XK92TZ");
         verify(redisTemplate).delete("room:XK92TZ:players");
         verify(redisTemplate).delete("room:XK92TZ:ready");
+    }
+
+    @Test
+    @DisplayName("getPlayers safely parses player names containing pipe delimiters")
+    void testGetPlayersParsesPipeInName() {
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(hashOperations.get("room:XK92TZ", "hostGuestId")).thenReturn("host-1");
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of(
+                "host-1", "Al|Ice|#123456"
+        ));
+        when(hashOperations.entries("room:XK92TZ:ready")).thenReturn(Map.of());
+
+        List<RoomPlayerDto> players = presenceService.getPlayers("XK92TZ");
+
+        assertThat(players).hasSize(1);
+        assertThat(players.get(0).name()).isEqualTo("Al|Ice");
+        assertThat(players.get(0).color()).isEqualTo("#123456");
+    }
+
+    @Test
+    @DisplayName("sole host WS disconnect does not mark waiting room FINISHED and reconnect rehydrates it")
+    void testSoleHostDisconnectKeepsWaitingRoomAndRehydratesOnReconnect() {
+        RoomClientService roomClientService = mock(RoomClientService.class);
+        PresenceService syncedPresenceService = new PresenceService(redisTemplate, messagingTemplate, roomClientService);
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of());
+        when(hashOperations.get("room:XK92TZ", "status")).thenReturn("WAITING");
+
+        syncedPresenceService.handlePlayerDisconnected("XK92TZ", "host-1");
+
+        verify(roomClientService).syncPlayerDisconnected("XK92TZ", "host-1", null, null, false);
+
+        when(redisTemplate.hasKey("room:XK92TZ")).thenReturn(false);
+        when(roomClientService.rehydrateRoomIfActive("XK92TZ")).thenReturn(true);
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of("host-1", "Alice|#FF6B6B"));
+
+        syncedPresenceService.handlePlayerConnected("XK92TZ", "host-1", "Alice", "#FF6B6B");
+
+        verify(roomClientService).rehydrateRoomIfActive("XK92TZ");
+        verify(roomClientService).syncPlayerConnected("XK92TZ", "host-1", "Alice", "#FF6B6B");
     }
 }
