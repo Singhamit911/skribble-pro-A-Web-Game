@@ -106,4 +106,19 @@ class DrawingServiceTest {
 
         assertThat(drawingService.isAuthorizedDrawer("XK92TZ", "game-123", "drawer-1")).isFalse();
     }
+
+    @Test
+    @DisplayName("recordStrokeOnly persists erase_rect without broadcasting and isDrawerFrozen checks Redis")
+    void testRecordStrokeOnlyAndFreezeCheck() {
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+
+        drawingService.recordStrokeOnly("game-123", StrokeEvent.eraseRect(0.1, 0.2, 0.5, 0.52));
+
+        verify(listOperations).rightPush(eq("game:game-123:strokes"), contains("erase_rect"));
+        verify(redisTemplate).expire(eq("game:game-123:strokes"), any(Duration.class));
+        verify(messagingTemplate, org.mockito.Mockito.never()).convertAndSend(any(String.class), any(Object.class));
+
+        when(redisTemplate.hasKey("game:game-123:frozen")).thenReturn(true);
+        assertThat(drawingService.isDrawerFrozen("game-123")).isTrue();
+    }
 }

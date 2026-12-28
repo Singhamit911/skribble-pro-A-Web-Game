@@ -14,17 +14,69 @@ export function toCanvasCoordinates(clientX, clientY, rect, canvasWidth, canvasH
   };
 }
 
-export function useCanvas({ isDrawer, phase, currentRound, roomCode, gameId }) {
+export function applySabotageCanvasEvent(canvas, event, drawSegmentFn) {
+  if (!canvas || !event) return false;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+
+  if (event.type === 'ERASE' && event.region) {
+    const { x, y, width, height } = event.region;
+    ctx.fillStyle = BG_COLOR;
+    ctx.fillRect(
+      x * canvas.width,
+      y * canvas.height,
+      width * canvas.width,
+      height * canvas.height
+    );
+    return true;
+  }
+
+  if (event.type === 'FAKE_LINES' && Array.isArray(event.strokes)) {
+    event.strokes.forEach((stroke) => {
+      drawSegmentFn(
+        ctx,
+        stroke.x1 * canvas.width,
+        stroke.y1 * canvas.height,
+        stroke.x2 * canvas.width,
+        stroke.y2 * canvas.height,
+        stroke.color || '#94A3B8',
+        stroke.brushSize || 3,
+        stroke.type || 'draw'
+      );
+    });
+    return true;
+  }
+
+  return false;
+}
+
+export function useCanvas({
+  isDrawer,
+  phase,
+  currentRound,
+  roomCode,
+  gameId,
+  isFrozen = false,
+  sabotageEffect = null
+}) {
   const canvasRef = useRef(null);
   const isDrawingRef = useRef(false);
   const lastPosRef = useRef({ x: 0, y: 0 });
   const clearEpochRef = useRef(0);
-  const canDraw = isDrawer && (!phase || phase === 'DRAWING');
+  const errorTimerRef = useRef(null);
+  const canDraw = isDrawer && (!phase || phase === 'DRAWING') && !isFrozen;
 
   const [color, setColor] = useState('#FFFFFF');
   const [brushSize, setBrushSize] = useState(6);
   const [isEraser, setIsEraser] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  // Release active pointer stroke immediately if drawer gets frozen
+  useEffect(() => {
+    if (isFrozen) {
+      isDrawingRef.current = false;
+    }
+  }, [isFrozen]);
 
   // Helper to draw a line segment on a 2D context
   const drawSegment = useCallback((ctx, x1, y1, x2, y2, strokeColor, size, type) => {
@@ -56,6 +108,12 @@ export function useCanvas({ isDrawer, phase, currentRound, roomCode, gameId }) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }, []);
 
+  // Apply ERASE or FAKE_LINES sabotage events dispatched from PowerUp subscription
+  useEffect(() => {
+    if (!sabotageEffect?.event || !canvasRef.current) return;
+    applySabotageCanvasEvent(canvasRef.current, sabotageEffect.event, drawSegment);
+  }, [sabotageEffect, drawSegment]);
+
   // Fetch past strokes on mount (Late-joiner catch-up)
   useEffect(() => {
     if (!gameId) return;
@@ -77,6 +135,14 @@ export function useCanvas({ isDrawer, phase, currentRound, roomCode, gameId }) {
           response.data.forEach((stroke) => {
             if (stroke.type === 'clear') {
               clearLocalCanvas();
+            } else if (stroke.type === 'erase_rect') {
+              ctx.fillStyle = BG_COLOR;
+              ctx.fillRect(
+                stroke.x1 * canvas.width,
+                stroke.y1 * canvas.height,
+                stroke.x2 * canvas.width,
+                stroke.y2 * canvas.height
+              );
             } else {
               const x1 = stroke.x1 * canvas.width;
               const y1 = stroke.y1 * canvas.height;
@@ -111,6 +177,14 @@ export function useCanvas({ isDrawer, phase, currentRound, roomCode, gameId }) {
       if (stroke.type === 'clear') {
         clearEpochRef.current += 1;
         clearLocalCanvas();
+      } else if (stroke.type === 'erase_rect') {
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(
+          stroke.x1 * canvas.width,
+          stroke.y1 * canvas.height,
+          stroke.x2 * canvas.width,
+          stroke.y2 * canvas.height
+        );
       } else {
         const x1 = stroke.x1 * canvas.width;
         const y1 = stroke.y1 * canvas.height;
@@ -123,13 +197,20 @@ export function useCanvas({ isDrawer, phase, currentRound, roomCode, gameId }) {
     // 2. Subscribe to private error queue: /user/queue/errors
     const errorSub = socketService.subscribe('/user/queue/errors', (errorData) => {
       console.warn('[Canvas Error]', errorData);
-      setErrorMessage(errorData.message || errorData.error || 'Drawing action failed');
-      setTimeout(() => setErrorMessage(''), 3000);
+      setErrorMessage(errorData.message || errorData.error || 'Action failed');
+      if (errorTimerRef.current) {
+        clearTimeout(errorTimerRef.current);
+      }
+      errorTimerRef.current = setTimeout(() => setErrorMessage(''), 3000);
     });
 
     return () => {
       if (strokeSub?.unsubscribe) strokeSub.unsubscribe();
       if (errorSub?.unsubscribe) errorSub.unsubscribe();
+      if (errorTimerRef.current) {
+        clearTimeout(errorTimerRef.current);
+        errorTimerRef.current = null;
+      }
     };
   }, [roomCode, drawSegment, clearLocalCanvas]);
 

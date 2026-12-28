@@ -28,10 +28,15 @@ export default function DrawingToolbar({
   setBrushSize,
   isEraser,
   setIsEraser,
-  onClear
+  onClear,
+  disabled = false
 }) {
   return (
-    <div className="bg-slate-800/90 border border-slate-700 rounded-2xl p-4 shadow-xl flex flex-wrap items-center justify-between gap-4 backdrop-blur-sm">
+    <div
+      className={`bg-slate-800/90 border border-slate-700 rounded-2xl p-4 shadow-xl flex flex-wrap items-center justify-between gap-4 backdrop-blur-sm transition ${
+        disabled ? 'opacity-60 pointer-events-none select-none' : ''
+      }`}
+    >
       {/* 12 Colors Palette */}
       <div className="flex items-center gap-1.5 flex-wrap">
         {COLORS.map((c) => (
@@ -87,7 +92,8 @@ export default function DrawingToolbar({
         {/* Clear All Button */}
         <button
           onClick={onClear}
-          className="px-3 py-1.5 rounded-xl text-xs font-bold text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 transition flex items-center gap-1"
+          disabled={disabled}
+          className="px-3 py-1.5 rounded-xl text-xs font-bold text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 transition flex items-center gap-1 disabled:opacity-50"
         >
           <span>🗑️</span>
           <span>Clear</span>

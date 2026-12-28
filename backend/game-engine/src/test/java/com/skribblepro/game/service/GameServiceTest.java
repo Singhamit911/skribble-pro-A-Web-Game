@@ -863,4 +863,53 @@ class GameServiceTest {
         verify(messagingTemplate).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
         assertThat(gameEntity.getStatus()).isEqualTo("FINISHED");
     }
+
+    @Test
+    @DisplayName("drawerPickedWord initializes PowerUpService round state and endRound clears it")
+    void testPowerUpServiceLifecycleIntegration() {
+        PowerUpService powerUpService = org.mockito.Mockito.mock(PowerUpService.class);
+        GameService wiredService = new GameService(
+                redisTemplate, messagingTemplate, wordClientService, drawingService,
+                presenceService, gameRepository, gameRoundRepository, gameScoreRepository,
+                null, powerUpService, 4500L
+        );
+
+        String gameId = UUID.randomUUID().toString();
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+
+        when(hashOperations.entries("game:" + gameId + ":state")).thenReturn(Map.of(
+                "roomCode", "XK92TZ",
+                "phase", "PICKING",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "1",
+                "totalRounds", "3",
+                "drawTime", "80"
+        ));
+        when(listOperations.range("game:" + gameId + ":choices", 0L, -1L)).thenReturn(List.of("pizza", "dragon", "robot"));
+
+        wiredService.drawerPickedWord(gameId, "drawer-1", "dragon");
+        verify(powerUpService).initializeRoundPowerUps(gameId, "XK92TZ", "drawer-1", 80);
+
+        when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        when(setOperations.size("game:" + gameId + ":guessed")).thenReturn(1L);
+        when(valueOperations.get("game:" + gameId + ":word")).thenReturn("dragon");
+        when(hashOperations.entries("game:" + gameId + ":state")).thenReturn(Map.of(
+                "roomCode", "XK92TZ",
+                "phase", "DRAWING",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "1",
+                "totalRounds", "3",
+                "wordLength", "6",
+                "blanks", "_ _ _ _ _ _"
+        ));
+
+        wiredService.endRound(gameId);
+        wiredService.shutdownScheduler();
+        verify(powerUpService).clearRoundPowerUps(gameId, "XK92TZ");
+    }
 }

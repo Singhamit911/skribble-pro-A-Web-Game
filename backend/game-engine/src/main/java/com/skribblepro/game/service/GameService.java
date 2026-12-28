@@ -58,6 +58,7 @@ public class GameService {
     private final GameRoundRepository gameRoundRepository;
     private final GameScoreRepository gameScoreRepository;
     private final RoomClientService roomClientService;
+    private final PowerUpService powerUpService;
     private final long reconnectGraceMs;
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4);
@@ -91,7 +92,6 @@ public class GameService {
                 gameRepository, gameRoundRepository, gameScoreRepository, null, reconnectGraceMs);
     }
 
-    @Autowired
     public GameService(StringRedisTemplate redisTemplate,
                        SimpMessagingTemplate messagingTemplate,
                        WordClientService wordClientService,
@@ -102,7 +102,22 @@ public class GameService {
                        GameScoreRepository gameScoreRepository,
                        RoomClientService roomClientService) {
         this(redisTemplate, messagingTemplate, wordClientService, drawingService, presenceService,
-                gameRepository, gameRoundRepository, gameScoreRepository, roomClientService, DEFAULT_RECONNECT_GRACE_MS);
+                gameRepository, gameRoundRepository, gameScoreRepository, roomClientService, null, DEFAULT_RECONNECT_GRACE_MS);
+    }
+
+    @Autowired
+    public GameService(StringRedisTemplate redisTemplate,
+                       SimpMessagingTemplate messagingTemplate,
+                       WordClientService wordClientService,
+                       DrawingService drawingService,
+                       PresenceService presenceService,
+                       GameRepository gameRepository,
+                       GameRoundRepository gameRoundRepository,
+                       GameScoreRepository gameScoreRepository,
+                       RoomClientService roomClientService,
+                       PowerUpService powerUpService) {
+        this(redisTemplate, messagingTemplate, wordClientService, drawingService, presenceService,
+                gameRepository, gameRoundRepository, gameScoreRepository, roomClientService, powerUpService, DEFAULT_RECONNECT_GRACE_MS);
     }
 
     GameService(StringRedisTemplate redisTemplate,
@@ -115,6 +130,21 @@ public class GameService {
                 GameScoreRepository gameScoreRepository,
                 RoomClientService roomClientService,
                 long reconnectGraceMs) {
+        this(redisTemplate, messagingTemplate, wordClientService, drawingService, presenceService,
+                gameRepository, gameRoundRepository, gameScoreRepository, roomClientService, null, reconnectGraceMs);
+    }
+
+    GameService(StringRedisTemplate redisTemplate,
+                SimpMessagingTemplate messagingTemplate,
+                WordClientService wordClientService,
+                DrawingService drawingService,
+                PresenceService presenceService,
+                GameRepository gameRepository,
+                GameRoundRepository gameRoundRepository,
+                GameScoreRepository gameScoreRepository,
+                RoomClientService roomClientService,
+                PowerUpService powerUpService,
+                long reconnectGraceMs) {
         this.redisTemplate = redisTemplate;
         this.messagingTemplate = messagingTemplate;
         this.wordClientService = wordClientService;
@@ -124,6 +154,7 @@ public class GameService {
         this.gameRoundRepository = gameRoundRepository;
         this.gameScoreRepository = gameScoreRepository;
         this.roomClientService = roomClientService;
+        this.powerUpService = powerUpService;
         this.reconnectGraceMs = reconnectGraceMs;
     }
 
@@ -299,6 +330,9 @@ public class GameService {
 
             // Reset round-specific Redis keys
             drawingService.clearStrokes(gameId);
+            if (powerUpService != null) {
+                powerUpService.clearRoundPowerUps(gameId, roomCode);
+            }
             redisTemplate.delete("game:" + gameId + ":guessed");
             redisTemplate.delete("game:" + gameId + ":word");
             redisTemplate.delete("game:" + gameId + ":choices");
@@ -405,6 +439,10 @@ public class GameService {
             ));
 
             log.info("Game [{}] Round {}: drawer '{}' selected a {}-letter word", gameId, currentRound, drawerName, wordLength);
+
+            if (powerUpService != null) {
+                powerUpService.initializeRoundPowerUps(gameId, roomCode, drawerGuestId, drawTime);
+            }
 
             broadcastGameState(gameId, roomCode, "DRAWING", currentRound, totalRounds,
                     drawerGuestId, drawerName, wordLength, blanks, null, drawTime, getScores(gameId));
@@ -549,6 +587,9 @@ public class GameService {
             }
 
             cancelTimer(gameId);
+            if (powerUpService != null) {
+                powerUpService.clearRoundPowerUps(gameId, roomCode);
+            }
 
             if (correctGuessers > 0 && drawerGuestId != null) {
                 double drawerBonus = 100.0 * correctGuessers;
@@ -647,6 +688,9 @@ public class GameService {
             });
 
             cancelTimer(gameId);
+            if (powerUpService != null) {
+                powerUpService.clearRoundPowerUps(gameId, roomCode);
+            }
 
             Map<String, String> endUpdates = new HashMap<>();
             endUpdates.put("status", "FINISHED");

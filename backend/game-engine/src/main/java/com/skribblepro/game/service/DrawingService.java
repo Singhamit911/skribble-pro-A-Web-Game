@@ -84,6 +84,35 @@ public class DrawingService {
         redisTemplate.delete("game:" + gameId.trim() + ":strokes");
     }
 
+    public void recordStrokeOnly(String gameId, StrokeEvent stroke) {
+        if (gameId == null || gameId.isBlank() || stroke == null) return;
+        recordStrokesOnly(gameId, List.of(stroke));
+    }
+
+    public void recordStrokesOnly(String gameId, List<StrokeEvent> strokes) {
+        if (gameId == null || gameId.isBlank() || strokes == null || strokes.isEmpty()) return;
+        String cleanGameId = gameId.trim();
+        String strokesKey = "game:" + cleanGameId + ":strokes";
+        var listOps = redisTemplate.opsForList();
+        if (listOps == null) return;
+
+        for (StrokeEvent stroke : strokes) {
+            if (stroke == null) continue;
+            try {
+                String json = objectMapper.writeValueAsString(stroke);
+                listOps.rightPush(strokesKey, json);
+            } catch (JsonProcessingException e) {
+                log.error("Failed to serialize sabotage StrokeEvent for game [{}]", cleanGameId, e);
+            }
+        }
+        redisTemplate.expire(strokesKey, STROKES_TTL);
+    }
+
+    public boolean isDrawerFrozen(String gameId) {
+        if (gameId == null || gameId.isBlank()) return false;
+        return Boolean.TRUE.equals(redisTemplate.hasKey("game:" + gameId.trim() + ":frozen"));
+    }
+
     public boolean isAuthorizedDrawer(String rawRoomCode, String gameId, String guestId) {
         if (guestId == null || guestId.isBlank()) return false;
 

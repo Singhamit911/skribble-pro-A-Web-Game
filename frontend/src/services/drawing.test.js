@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { toCanvasCoordinates } from '../hooks/useCanvas';
+import { describe, it, expect, vi } from 'vitest';
+import { toCanvasCoordinates, applySabotageCanvasEvent } from '../hooks/useCanvas';
 
 describe('Drawing Coordinate Normalization', () => {
   it('correctly scales CSS cursor coordinates when canvas CSS width differs from internal width', () => {
@@ -43,5 +43,36 @@ describe('Drawing Coordinate Normalization', () => {
 
     expect(denormX).toBe(600);
     expect(denormY).toBe(375);
+  });
+
+  it('applies normalized ERASE region and FAKE_LINES strokes to canvas context', () => {
+    const fillRect = vi.fn();
+    const ctx = { fillStyle: '', fillRect };
+    const canvas = { width: 800, height: 500, getContext: () => ctx };
+    const drawSegment = vi.fn();
+
+    const erased = applySabotageCanvasEvent(
+      canvas,
+      { type: 'ERASE', region: { x: 0.25, y: 0.2, width: 0.5, height: 0.5 } },
+      drawSegment
+    );
+    expect(erased).toBe(true);
+    expect(ctx.fillStyle).toBe('#0F172A');
+    expect(fillRect).toHaveBeenCalledWith(200, 100, 400, 250);
+
+    const injected = applySabotageCanvasEvent(
+      canvas,
+      {
+        type: 'FAKE_LINES',
+        strokes: [
+          { x1: 0.1, y1: 0.2, x2: 0.5, y2: 0.6, color: '#94A3B8', brushSize: 3, type: 'draw' },
+          { x1: 0.2, y1: 0.3, x2: 0.7, y2: 0.8, color: '#94A3B8', brushSize: 3, type: 'draw' }
+        ]
+      },
+      drawSegment
+    );
+    expect(injected).toBe(true);
+    expect(drawSegment).toHaveBeenCalledTimes(2);
+    expect(drawSegment).toHaveBeenNthCalledWith(1, ctx, 80, 100, 400, 300, '#94A3B8', 3, 'draw');
   });
 });

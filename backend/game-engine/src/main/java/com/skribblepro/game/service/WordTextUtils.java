@@ -1,6 +1,13 @@
 package com.skribblepro.game.service;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
+
 public final class WordTextUtils {
+
+    public record HintReveal(int index, String letter, String blanks) {}
 
     private WordTextUtils() {}
 
@@ -21,6 +28,55 @@ public final class WordTextUtils {
             sb.append(ch == ' ' ? "  " : "_");
         }
         return sb.toString();
+    }
+
+    /**
+     * Reveals one random unrevealed letter in {@code currentBlanks}, leaving at least one character hidden when possible.
+     */
+    public static HintReveal revealRandomLetter(String secretWord, String currentBlanks) {
+        return revealRandomLetter(secretWord, currentBlanks, ThreadLocalRandom.current());
+    }
+
+    public static HintReveal revealRandomLetter(String secretWord, String currentBlanks, Random random) {
+        if (secretWord == null || secretWord.isBlank() || random == null) {
+            return null;
+        }
+        String trimmed = secretWord.trim();
+        String baseline = buildBlanks(trimmed);
+        String working = (currentBlanks != null && currentBlanks.length() == baseline.length())
+                ? currentBlanks
+                : baseline;
+
+        record Slot(int wordIdx, int blanksPos) {}
+        List<Slot> unrevealed = new ArrayList<>();
+
+        int pos = 0;
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (i > 0) {
+                pos += 1;
+            }
+            char ch = trimmed.charAt(i);
+            if (ch == ' ') {
+                pos += 2;
+                continue;
+            }
+            if (pos < working.length() && working.charAt(pos) == '_') {
+                unrevealed.add(new Slot(i, pos));
+            }
+            pos += 1;
+        }
+
+        // Guard against revealing the final remaining hidden letter
+        if (unrevealed.size() <= 1) {
+            return null;
+        }
+
+        Slot chosen = unrevealed.get(random.nextInt(unrevealed.size()));
+        char[] updated = working.toCharArray();
+        char letter = trimmed.charAt(chosen.wordIdx());
+        updated[chosen.blanksPos()] = letter;
+
+        return new HintReveal(chosen.wordIdx(), String.valueOf(letter), new String(updated));
     }
 
     /**

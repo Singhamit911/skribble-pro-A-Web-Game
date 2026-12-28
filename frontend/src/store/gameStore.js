@@ -1,5 +1,17 @@
 import { create } from 'zustand';
 
+export const INITIAL_POWER_UP_STATUS = {
+  drawer: false,
+  tokensRemaining: 0,
+  maxTokens: 2,
+  shieldAvailable: false,
+  hintAvailable: false,
+  freezeRemainingSeconds: 0,
+  shieldRemainingSeconds: 0,
+  freezeImmunitySeconds: 0,
+  eraseCooldownSeconds: 0
+};
+
 export const useGameStore = create((set) => ({
   // Player session info (scoped per browser tab via sessionStorage)
   session: {
@@ -43,6 +55,10 @@ export const useGameStore = create((set) => ({
   // Live game state
   gameState: null,
   setGameState: (gameState) => set({ gameState }),
+  updateGameBlanks: (blanks) =>
+    set((state) => ({
+      gameState: state.gameState ? { ...state.gameState, blanks } : state.gameState
+    })),
 
   // Private drawer prompt (3 choices or active secret word)
   wordPrompt: { choices: [], word: null, timeLeft: 0 },
@@ -50,6 +66,17 @@ export const useGameStore = create((set) => ({
     set({
       wordPrompt: wordPrompt || { choices: [], word: null, timeLeft: 0 }
     }),
+
+  // Sprint 5 power-up status & cooldown timers
+  powerUpStatus: { ...INITIAL_POWER_UP_STATUS },
+  setPowerUpStatus: (updater) =>
+    set((state) => ({
+      powerUpStatus:
+        typeof updater === 'function'
+          ? updater(state.powerUpStatus)
+          : { ...INITIAL_POWER_UP_STATUS, ...(updater || {}) }
+    })),
+  resetPowerUpStatus: () => set({ powerUpStatus: { ...INITIAL_POWER_UP_STATUS } }),
 
   // Chat and guess feed
   chatMessages: [],

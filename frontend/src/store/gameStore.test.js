@@ -89,5 +89,36 @@ describe('gameStore (Zustand)', () => {
     useGameStore.getState().clearChatMessages();
     expect(useGameStore.getState().chatMessages).toHaveLength(0);
   });
+
+  it('should update powerUpStatus, blanks, and resetPowerUpStatus cleanly', () => {
+    useGameStore.getState().setGameState({
+      phase: 'DRAWING',
+      currentRound: 1,
+      blanks: '_ _ _ _ _'
+    });
+    useGameStore.getState().updateGameBlanks('_ i _ _ _');
+    expect(useGameStore.getState().gameState.blanks).toBe('_ i _ _ _');
+
+    useGameStore.getState().setPowerUpStatus({
+      drawer: false,
+      tokensRemaining: 1,
+      maxTokens: 2,
+      freezeRemainingSeconds: 3,
+      freezeImmunitySeconds: 13
+    });
+    expect(useGameStore.getState().powerUpStatus.tokensRemaining).toBe(1);
+    expect(useGameStore.getState().powerUpStatus.freezeRemainingSeconds).toBe(3);
+
+    useGameStore.getState().setPowerUpStatus((prev) => ({
+      ...prev,
+      tokensRemaining: prev.tokensRemaining - 1
+    }));
+    expect(useGameStore.getState().powerUpStatus.tokensRemaining).toBe(0);
+
+    useGameStore.getState().resetPowerUpStatus();
+    expect(useGameStore.getState().powerUpStatus.tokensRemaining).toBe(0);
+    expect(useGameStore.getState().powerUpStatus.freezeRemainingSeconds).toBe(0);
+    expect(useGameStore.getState().powerUpStatus.shieldAvailable).toBe(false);
+  });
 });
 

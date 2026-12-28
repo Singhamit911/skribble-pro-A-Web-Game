@@ -87,4 +87,24 @@ class DrawingControllerTest {
 
         assertThat(captor.getValue().error()).isEqualTo("UNAUTHORIZED_DRAWER");
     }
+
+    @Test
+    @DisplayName("handleStroke blocks frozen drawer and sends DRAWER_FROZEN to /user/queue/errors")
+    void testFrozenDrawerBlocked() {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put("guestId", "drawer-1");
+        when(accessor.getSessionAttributes()).thenReturn(attributes);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("room:XK92TZ:gameId")).thenReturn("game-123");
+        when(drawingService.isAuthorizedDrawer("XK92TZ", "game-123", "drawer-1")).thenReturn(true);
+        when(drawingService.isDrawerFrozen("game-123")).thenReturn(true);
+
+        StrokeEvent stroke = StrokeEvent.draw(0.1, 0.2, 0.3, 0.4, "#FFFFFF", 6);
+        controller.handleStroke(stroke, "XK92TZ", accessor);
+
+        verify(drawingService, never()).saveAndBroadcastStroke(any(), any(), any());
+        ArgumentCaptor<SocketErrorMessage> captor = ArgumentCaptor.forClass(SocketErrorMessage.class);
+        verify(messagingTemplate).convertAndSendToUser(eq("drawer-1"), eq("/queue/errors"), captor.capture());
+        assertThat(captor.getValue().error()).isEqualTo("DRAWER_FROZEN");
+    }
 }

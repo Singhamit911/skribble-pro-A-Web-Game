@@ -62,7 +62,17 @@ public class DrawingController {
             return;
         }
 
-        // 2. Persist to Redis & broadcast to /topic/room/{roomCode}/strokes
+        // 2. Reject strokes while drawer is frozen by a Freeze sabotage
+        if (drawingService.isDrawerFrozen(gameId)) {
+            messagingTemplate.convertAndSendToUser(
+                    senderGuestId,
+                    "/queue/errors",
+                    new SocketErrorMessage("DRAWER_FROZEN", "Your canvas is frozen for a moment!")
+            );
+            return;
+        }
+
+        // 3. Persist to Redis & broadcast to /topic/room/{roomCode}/strokes
         drawingService.saveAndBroadcastStroke(normalizedRoomCode, gameId, stroke);
     }
 }

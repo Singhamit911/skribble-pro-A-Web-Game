@@ -10,6 +10,7 @@ import RoundRevealOverlay from '../components/Game/RoundRevealOverlay';
 import GameOverScreen from '../components/Game/GameOverScreen';
 import ScoreboardSidebar from '../components/Game/ScoreboardSidebar';
 import ChatPanel from '../components/Game/ChatPanel';
+import PowerUps from '../components/Game/PowerUps';
 
 export default function GamePage() {
   const { id: gameId } = useParams();
@@ -26,12 +27,20 @@ export default function GamePage() {
   const chatMessages = useGameStore((state) => state.chatMessages);
   const addChatMessage = useGameStore((state) => state.addChatMessage);
   const clearChatMessages = useGameStore((state) => state.clearChatMessages);
+  const updateGameBlanks = useGameStore((state) => state.updateGameBlanks);
+  const powerUpStatus = useGameStore((state) => state.powerUpStatus);
+  const setPowerUpStatus = useGameStore((state) => state.setPowerUpStatus);
+  const resetPowerUpStatus = useGameStore((state) => state.resetPowerUpStatus);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [exiting, setExiting] = useState(false);
+  const [sabotageEffect, setSabotageEffect] = useState(null);
+  const [powerUpAlert, setPowerUpAlert] = useState(null);
   const prevRoundRef = useRef(null);
   const prevDrawerRef = useRef(null);
+  const sabotageSeqRef = useRef(1);
+  const alertTimerRef = useRef(null);
 
   // 1. Fetch Initial Game Metadata & Seed Room Players
   useEffect(() => {
@@ -83,7 +92,12 @@ export default function GamePage() {
       isMounted = false;
       setGameState(null);
       setWordPrompt({ choices: [], word: null, timeLeft: 0 });
+      resetPowerUpStatus();
       clearChatMessages();
+      if (alertTimerRef.current) {
+        clearTimeout(alertTimerRef.current);
+        alertTimerRef.current = null;
+      }
       const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
       const stayingOnGame = currentPath === `/game/${gameId}`;
       const returningToRoom = currentPath.startsWith('/room/');
@@ -91,7 +105,7 @@ export default function GamePage() {
         socketService.disconnect();
       }
     };
-  }, [gameId, session?.sessionToken, setGameState, setPlayers, setWordPrompt, clearChatMessages]);
+  }, [gameId, session?.sessionToken, setGameState, setPlayers, setWordPrompt, resetPowerUpStatus, clearChatMessages]);
 
   const roomCode = gameState?.roomCode;
   const phase = gameState?.phase || 'PICKING';
@@ -119,6 +133,54 @@ export default function GamePage() {
       isMounted = false;
     };
   }, [gameId, isDrawer, phase, currentRound, gameState?.drawerGuestId, setWordPrompt]);
+
+  // 2b. Sync Sprint 5 Power-Up tokens, drawer powers, and active timers across DRAWING transitions / refresh
+  useEffect(() => {
+    if (!gameId) return;
+    if (phase !== 'DRAWING') {
+      resetPowerUpStatus();
+      setPowerUpAlert(null);
+      return;
+    }
+
+    let isMounted = true;
+    const fetchPowerUpStatus = async () => {
+      try {
+        const res = await api.get(`/games/${gameId}/power-ups`);
+        if (isMounted && res.data) {
+          setPowerUpStatus(res.data);
+        }
+      } catch (err) {
+        console.warn('Could not fetch power-up status:', err);
+      }
+    };
+
+    fetchPowerUpStatus();
+    return () => {
+      isMounted = false;
+    };
+  }, [gameId, phase, currentRound, gameState?.drawerGuestId, setPowerUpStatus, resetPowerUpStatus]);
+
+  // 2c. Tick local freeze/shield/cooldown badges cleanly every 1s
+  const hasActivePowerUpTimers =
+    powerUpStatus.freezeRemainingSeconds > 0 ||
+    powerUpStatus.shieldRemainingSeconds > 0 ||
+    powerUpStatus.freezeImmunitySeconds > 0 ||
+    powerUpStatus.eraseCooldownSeconds > 0;
+
+  useEffect(() => {
+    if (!hasActivePowerUpTimers) return;
+    const interval = setInterval(() => {
+      setPowerUpStatus((prev) => ({
+        ...prev,
+        freezeRemainingSeconds: Math.max(0, prev.freezeRemainingSeconds - 1),
+        shieldRemainingSeconds: Math.max(0, prev.shieldRemainingSeconds - 1),
+        freezeImmunitySeconds: Math.max(0, prev.freezeImmunitySeconds - 1),
+        eraseCooldownSeconds: Math.max(0, prev.eraseCooldownSeconds - 1)
+      }));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [hasActivePowerUpTimers, setPowerUpStatus]);
 
   // 3. Subscribe to live STOMP channels (game-state, players, chat, private chat, private word)
   useEffect(() => {
@@ -154,14 +216,63 @@ export default function GamePage() {
       setWordPrompt(prompt);
     });
 
+    const powerUpStatusSub = socketService.subscribe('/user/queue/power-ups', (status) => {
+      if (status) {
+        setPowerUpStatus(status);
+      }
+    });
+
+    const powerUpTopicSub = socketService.subscribe(`/topic/room/${normalizedRoomCode}/power-ups`, (event) => {
+      if (!event) return;
+
+      if (event.message) {
+        setPowerUpAlert({ type: event.type, message: event.message });
+        if (alertTimerRef.current) {
+          clearTimeout(alertTimerRef.current);
+        }
+        alertTimerRef.current = setTimeout(() => setPowerUpAlert(null), 3500);
+      }
+
+      if (event.type === 'FREEZE') {
+        const duration = event.duration || 3;
+        setPowerUpStatus((prev) => ({
+          ...prev,
+          freezeRemainingSeconds: duration,
+          freezeImmunitySeconds: duration + 10
+        }));
+      } else if (event.type === 'ERASE') {
+        setPowerUpStatus((prev) => ({
+          ...prev,
+          eraseCooldownSeconds: 8
+        }));
+        setSabotageEffect({ seq: sabotageSeqRef.current++, event });
+      } else if (event.type === 'FAKE_LINES') {
+        setSabotageEffect({ seq: sabotageSeqRef.current++, event });
+      } else if (event.type === 'SHIELD_ACTIVATED') {
+        setPowerUpStatus((prev) => ({
+          ...prev,
+          shieldRemainingSeconds: event.duration || 6
+        }));
+      } else if (event.type === 'HINT' && event.blanks) {
+        updateGameBlanks(event.blanks);
+      }
+    });
+
     return () => {
       stateSub?.unsubscribe?.();
       playersSub?.unsubscribe?.();
       publicChatSub?.unsubscribe?.();
       privateChatSub?.unsubscribe?.();
       wordSub?.unsubscribe?.();
+      powerUpStatusSub?.unsubscribe?.();
+      powerUpTopicSub?.unsubscribe?.();
     };
-  }, [roomCode, setGameState, setPlayers, addChatMessage, setWordPrompt]);
+  }, [roomCode, setGameState, setPlayers, addChatMessage, setWordPrompt, setPowerUpStatus, updateGameBlanks]);
+
+  const handleUsePowerUp = (type) => {
+    if (!roomCode || phase !== 'DRAWING') return false;
+    return socketService.send(`/app/room/${roomCode.toUpperCase()}/power-up`, { type });
+  };
 
   const handlePickWord = (word) => {
     if (!roomCode) return;
@@ -189,6 +300,7 @@ export default function GamePage() {
       setPlayers([]);
       setGameState(null);
       setWordPrompt({ choices: [], word: null, timeLeft: 0 });
+      resetPowerUpStatus();
       navigate('/lobby');
     }
   };
@@ -335,8 +447,8 @@ export default function GamePage() {
             />
           </div>
 
-          {/* Center: Canvas + Phase Overlays */}
-          <div className="lg:col-span-6">
+          {/* Center: Canvas + Phase Overlays + Sabotage Power-Ups */}
+          <div className="lg:col-span-6 space-y-3">
             <Canvas
               isDrawer={isDrawer}
               phase={phase}
@@ -344,6 +456,9 @@ export default function GamePage() {
               roomCode={gameState.roomCode}
               gameId={gameId}
               drawerName={gameState.drawerName}
+              freezeRemainingSeconds={powerUpStatus.freezeRemainingSeconds}
+              shieldRemainingSeconds={powerUpStatus.shieldRemainingSeconds}
+              sabotageEffect={sabotageEffect}
             >
               {phase === 'PICKING' && isDrawer && (
                 <WordPickModal
@@ -363,6 +478,14 @@ export default function GamePage() {
                 />
               )}
             </Canvas>
+
+            <PowerUps
+              isDrawer={isDrawer}
+              phase={phase}
+              status={powerUpStatus}
+              alertBanner={powerUpAlert}
+              onUsePowerUp={handleUsePowerUp}
+            />
           </div>
 
           {/* Right: Chat & Guessing Panel */}
@@ -380,7 +503,7 @@ export default function GamePage() {
 
       {/* Footer */}
       <footer className="text-center text-xs text-slate-600 py-2 border-t border-slate-800">
-        SkribblePro • Sprint 4 Live Turns, Guessing &amp; Scoring Loop
+        SkribblePro • Sprint 5 Sabotage Power-Ups &amp; Live Arena
       </footer>
     </div>
   );
