@@ -1,3 +1,4 @@
+import { Mascot } from '../Studio';
 import React, { useEffect } from 'react';
 import useCanvas from '../../hooks/useCanvas';
 import DrawingToolbar from './DrawingToolbar';
@@ -53,60 +54,11 @@ export default function Canvas({
 
   return (
     <div className="space-y-3 w-full">
-      {/* Top Banner Status */}
-      <div className="flex items-center justify-between text-xs font-semibold px-1 gap-2 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          {phase === 'PICKING' ? (
-            <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center gap-1.5">
-              <span>🤔</span>
-              <span>
-                {isDrawer ? 'Pick a word to begin drawing!' : `${drawerName || 'Drawer'} is choosing a word...`}
-              </span>
-            </span>
-          ) : isDrawer ? (
-            <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center gap-1.5">
-              <span>✏️</span>
-              <span>You are the Drawer! Draw for everyone to guess.</span>
-            </span>
-          ) : (
-            <span className="px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center gap-1.5">
-              <span>👀</span>
-              <span>Watching <strong>{drawerName || 'Drawer'}</strong> draw...</span>
-            </span>
-          )}
-
-          {isShielded && (
-            <span className="px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 flex items-center gap-1 animate-pulse">
-              <span>🛡️</span>
-              <span>Shielded ({shieldRemainingSeconds}s)</span>
-            </span>
-          )}
-
-          {isFrozen && (
-            <span className="px-3 py-1 rounded-full bg-sky-500/20 border border-sky-400/50 text-sky-200 flex items-center gap-1 animate-pulse">
-              <span>❄️</span>
-              <span>Frozen ({freezeRemainingSeconds}s)</span>
-            </span>
-          )}
-        </div>
-
-        {errorMessage && (
-          <div className="px-3 py-1 rounded-full bg-red-500/20 border border-red-500/40 text-red-300 animate-bounce">
-            ⚠️ {errorMessage}
-          </div>
-        )}
-      </div>
-
-      {/* Canvas Board + Phase & Sabotage Overlays */}
-      <div
-        className={`relative rounded-2xl overflow-hidden border-2 bg-slate-900 shadow-2xl transition-all duration-300 ${
-          isFrozen
-            ? 'border-sky-400 shadow-sky-500/30 ring-2 ring-sky-400/40'
-            : isShielded
-              ? 'border-amber-400 shadow-amber-500/30 ring-2 ring-amber-400/50'
-              : 'border-slate-700'
-        }`}
-      >
+      {phase === 'DRAWING' && <div className="caption">
+        {isDrawer ? 'You are the drawer!' : 'Watching ' + (drawerName || 'Drawer') + ' draw...'}
+      </div>}
+      {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
+      <div className={'board ' + (phase === 'DRAWING' ? '' : 'interlude')}>
         <canvas
           ref={canvasRef}
           width={800}
@@ -150,10 +102,9 @@ export default function Canvas({
         {/* Overlay Modals (Word Pick or Round Reveal) */}
         {children}
 
-        {/* Guesser Overlay Indicator */}
-        {!isDrawer && phase === 'DRAWING' && (
-          <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 pointer-events-none backdrop-blur-sm">
-            Live Streamed • Guessing Mode
+        {!isDrawer && phase === 'PICKING' && (
+          <div className="scene thinking">
+            <Mascot/><h3>{drawerName || 'Drawer'} is choosing a word...</h3>
           </div>
         )}
       </div>

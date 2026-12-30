@@ -4,6 +4,22 @@ server:
 spring:
   application:
     name: word-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+gemini:
+  api:
+    key: ${GEMINI_API_KEY:}
+    model: ${GEMINI_MODEL:gemini-flash-lite-latest}
+    base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+    timeout-ms: ${GEMINI_TIMEOUT_MS:5000}
+
+word-service:
+  cache:
+    ttl-minutes: ${WORD_CACHE_TTL_MINUTES:60}
+    batch-size: ${WORD_CACHE_BATCH_SIZE:30}
 
 management:
   endpoints:

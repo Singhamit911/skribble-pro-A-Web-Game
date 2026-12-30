@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" fill="none" stroke="black" stroke-linejoin="round" stroke-linecap="round" stroke-width="3">
+  <defs>
+    <path id="spark" d="M0 -14 Q1 -2 11 0 Q2 2 0 14 Q-2 2 -11 0 Q-2 -2 0 -14Z"/>
+  </defs>
+  <g transform="translate(85 199) rotate(-30)">
+    <path d="M48 3C48 -49 -43 -56 -53 -4C-62 39 23 53 17 29C8 0 50 28 48 3Z"/>
+    <circle cx="-32" cy="4" r="7"/><circle cx="-19" cy="-18" r="7"/>
+    <circle cy="-24" r="7"/><circle cx="21" cy="-16" r="7"/>
+  </g>
+  <g transform="translate(44 421) rotate(-36)">
+    <rect width="24" height="94" rx="7"/><path d="M0 19h24M0 26h24M0 86l12 34 12 -34M8 108h8M12 26v67"/>
+    <path d="M12 127v9M-3 125l-6 6M25 125l6 6"/>
+  </g>
+  <g transform="translate(92 747) rotate(-24)">
+    <circle r="34"/><path d="M-34 -7C-123 10 124 10 34 -7M-35 -7C-141 22 141 22 35 -7"/>
+  </g>
+  <g transform="translate(1304 171) rotate(-8)">
+    <path d="M0 22L100 0 53 58 36 38 23 55 26 32Z M26 32L100 0 36 38"/>
+    <path stroke-dasharray="6 10" d="M15 57Q-52 119 -45 71C-30 46 13 106 -95 118"/>
+  </g>
+  <g transform="translate(1322 545) rotate(34)">
+    <path d="M-9 -39Q0 -222 9 -39L11 -17H-11Z M-9 -39H9M-7 -16C-35 6 2 19 -16 34Q19 26 15 -3L8 -17Z M-22 35Q-44 49 -25 53Q-19 52 -22 35Z"/>
+  </g>
+  <use href="#spark" x="174" y="95"/><use href="#spark" x="116" y="354"/>
+  <use href="#spark" x="226" y="817"/><use href="#spark" x="1381" y="332"/>
+  <use href="#spark" x="1254" y="750"/><use href="#spark" x="1367" y="800"/>
+</svg>

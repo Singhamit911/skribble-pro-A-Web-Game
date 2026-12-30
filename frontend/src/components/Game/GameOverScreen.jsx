@@ -1,76 +1,81 @@
+import { Avatar } from '../Studio';
+import { Trophy, Crown, Play } from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
 
 const MEDALS = ['🥇', '🥈', '🥉'];
+const CONFETTI_COLORS = ['#10B981', '#F59E0B', '#06B6D4', '#EC4899', '#8B5CF6', '#F97316'];
+const CONFETTI_PIECES = Array.from({ length: 18 }, (_, i) => ({
+  id: i,
+  left: `${(i * 5.5 + 3) % 96}%`,
+  color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+  delay: `${(i % 6) * 0.35}s`,
+  duration: `${2.8 + (i % 4) * 0.45}s`
+}));
 
-export default function GameOverScreen({ scores = [], roomCode, lastWord, endReason = '' }) {
+export default function GameOverScreen({ scores = [], rounds = [], roomCode, lastWord, endReason = '' }) {
   const winner = scores.length > 0 ? scores[0] : null;
+  const showConfetti = Boolean(winner && !endReason);
 
   return (
-    <div className="w-full max-w-2xl mx-auto bg-slate-800/90 border border-slate-700 rounded-3xl p-8 text-center shadow-2xl backdrop-blur-sm">
-      <div className="text-5xl mb-3">🏆</div>
-      <h2 className="text-3xl font-black text-white mb-1">Game Over!</h2>
-      {endReason && (
-        <div className="mt-2 mb-3 inline-block px-4 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold">
-          {endReason}
-        </div>
-      )}
-      {lastWord && (
-        <p className="text-xs text-slate-400 mb-4">
-          Final word: <strong className="text-emerald-400 uppercase">{lastWord}</strong>
-        </p>
-      )}
-
-      {winner && (
-        <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30">
-          <div className="text-xs font-bold uppercase tracking-widest text-amber-300 mb-1">Champion</div>
-          <div className="text-xl font-black text-white">
-            {winner.name} — <span className="text-amber-300">{winner.score} pts</span>
-          </div>
+    <div className="content results relative overflow-hidden text-center">
+      {showConfetti && (
+        <div aria-hidden="true" className="absolute inset-0 overflow-hidden pointer-events-none">
+          {CONFETTI_PIECES.map((piece) => (
+            <span
+              key={piece.id}
+              className="confetti-piece"
+              style={{
+                left: piece.left,
+                backgroundColor: piece.color,
+                animationDelay: piece.delay,
+                animationDuration: piece.duration
+              }}
+            />
+          ))}
         </div>
       )}
 
-      <div className="space-y-2 mb-8 text-left">
-        {scores.map((entry, idx) => (
-          <div
-            key={entry.guestId}
-            className="flex items-center justify-between px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700/80"
-          >
-            <div className="flex items-center gap-3">
-              <span className="text-lg w-6 text-center">{MEDALS[idx] || `#${idx + 1}`}</span>
-              <div
-                className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-sm"
-                style={{ backgroundColor: entry.color || '#FF6B6B' }}
-              >
-                {entry.name ? entry.name.charAt(0).toUpperCase() : '?'}
-              </div>
-              <div>
-                <div className="font-bold text-white text-sm">{entry.name}</div>
-                <div className="text-[11px] text-slate-400">
-                  {entry.correctGuesses || 0} correct {entry.correctGuesses === 1 ? 'guess' : 'guesses'}
+      <div className="relative stack">
+        <div>
+          <Trophy className="award"/>
+          <h1>Game Over!</h1>
+          {endReason && <p>{endReason}</p>}
+          {lastWord && <p>Final word: <strong className="accent uppercase">{lastWord}</strong></p>}
+        </div>
+        {winner && <h3 className="champion">
+          <Avatar color={winner.color}/><Crown/> Champion <span>{winner.name} · {winner.score} pts</span>
+        </h3>}
+        <div className="pair text-left">
+          <section className="panel">
+            <h2>Final scores</h2>
+            {scores.map((entry, idx) => (
+              <div className="result" key={entry.guestId}>
+                {MEDALS[idx] || '#' + (idx+1)} <Avatar color={entry.color}/>
+                <div className="grow"><strong>{entry.name}</strong>
+                  <small>{entry.correctGuesses || 0} correct {entry.correctGuesses === 1 ? 'guess' : 'guesses'}</small>
                 </div>
+                <strong>{entry.score}</strong>
               </div>
-            </div>
-            <div className="font-mono font-black text-lg text-emerald-400">{entry.score}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="flex flex-col sm:flex-row gap-3 justify-center">
-        {roomCode && (
-          <Link
-            to={`/room/${roomCode}`}
-            className="px-6 py-3 rounded-xl font-bold text-sm text-slate-950 bg-emerald-400 hover:bg-emerald-300 transition shadow-lg shadow-emerald-500/20"
-          >
-            Return to Room
-          </Link>
-        )}
-        <Link
-          to="/lobby"
-          className="px-6 py-3 rounded-xl font-bold text-sm text-white bg-slate-700 hover:bg-slate-600 border border-slate-600 transition"
-        >
-          Back to Lobby
-        </Link>
+            ))}
+          </section>
+          {Array.isArray(rounds) && rounds.length > 0 && <section className="panel recap">
+            <h2>Round Recap</h2>
+            {rounds.map(r => (
+              <div key={r.roundNumber + '-' + r.drawerGuestId} className="result">
+                R{r.roundNumber}
+                <Avatar color={scores.find(p => p.guestId === r.drawerGuestId)?.color}/>
+                <span className="grow">{r.drawerName}</span>
+                <strong className="accent uppercase">{r.word}</strong>
+              </div>
+            ))}
+          </section>}
+        </div>
+        <div className="actions justify-center">
+          {roomCode && <Link to={'/room/' + roomCode} className="primary"><Play/> Play Again</Link>}
+          <Link to="/lobby" className="outline-btn">New Room</Link>
+          <Link to="/leaderboard" className="outline-btn"><Trophy/> Leaderboard</Link>
+        </div>
       </div>
     </div>
   );

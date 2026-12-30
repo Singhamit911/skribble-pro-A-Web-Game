@@ -1,12 +1,21 @@
+import { Send, MessageCircleMore } from 'lucide-react';
 import React, { useState, useRef, useEffect } from 'react';
 
 export default function ChatPanel({ messages = [], isDrawer, hasGuessed, phase, onSendGuess }) {
   const [guess, setGuess] = useState('');
-  const bottomRef = useRef(null);
+  const logRef = useRef(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const log = logRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
   }, [messages]);
+
+  useEffect(() => {
+    const log = logRef.current;
+    const observer = new ResizeObserver(() => { log.scrollTop = log.scrollHeight; });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, []);
 
   const inputDisabled = isDrawer || hasGuessed || phase !== 'DRAWING';
 
@@ -29,87 +38,27 @@ export default function ChatPanel({ messages = [], isDrawer, hasGuessed, phase, 
   };
 
   return (
-    <aside className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4 shadow-xl flex flex-col h-[460px]">
-      <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-700/80">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">Guesses &amp; Chat</h3>
-        <span className="text-[10px] text-slate-500">Live</span>
-      </div>
-
-      <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-xs">
+    <aside className="panel chat">
+      <h3 className="live">Guesses &amp; Chat</h3>
+      <div ref={logRef} className="messages" role="log">
         {messages.map((msg, idx) => {
-          if (msg.type === 'SUCCESS') {
-            return (
-              <div
-                key={idx}
-                className="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold"
-              >
-                ✅ {msg.text}{' '}
-                {msg.pointsAwarded > 0 && (
-                  <span className="text-emerald-200 font-mono">+{msg.pointsAwarded} pts</span>
-                )}
-              </div>
-            );
-          }
-
-          if (msg.type === 'CLOSE') {
-            return (
-              <div
-                key={idx}
-                className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold"
-              >
-                💡 {msg.text}
-              </div>
-            );
-          }
-
-          if (msg.type === 'SYSTEM') {
-            return (
-              <div
-                key={idx}
-                className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-600/80 text-slate-300 font-medium text-center"
-              >
-                🔔 {msg.text}
-              </div>
-            );
-          }
-
-          return (
-            <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-slate-900/60 text-slate-200 break-words">
-              <span className="font-bold mr-1.5" style={{ color: msg.senderColor || '#4ECDC4' }}>
-                {msg.senderName}:
-              </span>
-              <span>{msg.text}</span>
+          if (msg.type === 'SUCCESS') return (
+            <div className="success" key={idx}>
+              {msg.text} {msg.pointsAwarded > 0 && <strong>+{msg.pointsAwarded} pts</strong>}
             </div>
           );
+          if (msg.type === 'CLOSE') return <div className="close-guess" key={idx}>💡 {msg.text}</div>;
+          if (msg.type === 'SYSTEM') return <p key={idx}>{msg.text}</p>;
+          return (
+            <div key={idx}><strong style={{ '--player': msg.senderColor || '#4ECDC4' }}>{msg.senderName}: </strong>{msg.text}</div>
+          );
         })}
-
-        {messages.length === 0 && (
-          <div className="text-slate-500 text-center py-8">
-            Guesses will appear here once drawing starts!
-          </div>
-        )}
-        <div ref={bottomRef} />
+        {!messages.length && <p className="empty-chat"><MessageCircleMore/>Guesses will appear here once drawing starts!</p>}
       </div>
-
-      <form onSubmit={handleSubmit} className="mt-3 pt-3 border-t border-slate-700/80">
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={guess}
-            onChange={(e) => setGuess(e.target.value)}
-            disabled={inputDisabled}
-            placeholder={placeholder}
-            maxLength={60}
-            className="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed"
-          />
-          <button
-            type="submit"
-            disabled={inputDisabled || !guess.trim()}
-            className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed transition"
-          >
-            Send
-          </button>
-        </div>
+      <form onSubmit={handleSubmit} className="flex gap-2">
+        <input aria-label="Guess" value={guess} onChange={e => setGuess(e.target.value)}
+          disabled={inputDisabled} placeholder={placeholder} maxLength={60}/>
+        <button className="primary" aria-label="Send" disabled={inputDisabled || !guess.trim()}><Send/></button>
       </form>
     </aside>
   );

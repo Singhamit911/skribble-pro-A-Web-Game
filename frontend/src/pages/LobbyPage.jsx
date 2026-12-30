@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Header, Avatar, Mascot } from '../components/Studio';
+import { Trophy, House, KeyRound, Send, Plus } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import api from '../services/api';
 import { useSession } from '../hooks/useSession';
 import { useGameStore } from '../store/gameStore';
@@ -22,6 +24,31 @@ export default function LobbyPage() {
   const [roomCode, setRoomCode] = useState('');
   const [joinLoading, setJoinLoading] = useState(false);
   const [joinError, setJoinError] = useState('');
+
+  // Recent games history state
+  const [recentGames, setRecentGames] = useState([]);
+  const [recentLoading, setRecentLoading] = useState(true);
+
+  useEffect(() => {
+    if (!session?.sessionToken) return;
+    let isMounted = true;
+    const fetchRecent = async () => {
+      try {
+        const res = await api.get('/games/recent?limit=10');
+        if (isMounted) {
+          setRecentGames(Array.isArray(res.data) ? res.data : []);
+        }
+      } catch (err) {
+        console.warn('Could not load recent games:', err);
+      } finally {
+        if (isMounted) setRecentLoading(false);
+      }
+    };
+    fetchRecent();
+    return () => {
+      isMounted = false;
+    };
+  }, [session?.sessionToken]);
 
   const handleLogout = () => {
     clearSession();
@@ -75,169 +102,75 @@ export default function LobbyPage() {
     }
   };
 
+
   return (
-    <div className="min-h-screen p-6 max-w-4xl mx-auto flex flex-col justify-between">
-      {/* Top Bar */}
-      <header className="flex items-center justify-between pb-6 border-b border-slate-800">
-        <div className="flex items-center gap-3">
-          <div
-            className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold shadow-md ring-2 ring-slate-700"
-            style={{ backgroundColor: session.color }}
-          >
-            {session.name ? session.name.charAt(0).toUpperCase() : '?'}
-          </div>
-          <div>
-            <div className="font-bold text-white text-base leading-tight">{session.name}</div>
-            <div className="text-xs text-slate-400">Guest Player</div>
-          </div>
-        </div>
-
-        <button
-          onClick={handleLogout}
-          className="text-xs text-slate-400 hover:text-white px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 transition"
-        >
-          Change Avatar
-        </button>
-      </header>
-
-      {/* Main Lobby Cards */}
-      <main className="py-10 grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Create Room Card */}
-        <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-6 flex flex-col justify-between shadow-xl backdrop-blur-sm">
-          <div>
-            <div className="text-3xl mb-2">🏠</div>
-            <h2 className="text-xl font-bold text-white">Create a Private Room</h2>
-            <p className="text-xs text-slate-400 mt-1 mb-5">
-              Host a new room with custom rules and invite your friends.
-            </p>
-
-            {createError && (
-              <div className="mb-4 p-2.5 bg-red-500/15 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold">
-                {createError}
-              </div>
-            )}
-
-            {/* Room Settings Controls */}
-            <div className="space-y-4">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Rounds: <span className="text-emerald-400 font-black">{rounds}</span>
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[3, 5, 8].map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setRounds(r)}
-                      className={`py-1.5 text-xs font-bold rounded-lg border transition ${
-                        rounds === r
-                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-sm'
-                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {r} Rounds
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Draw Time: <span className="text-emerald-400 font-black">{drawTime}s</span>
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[60, 80, 100].map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setDrawTime(t)}
-                      className={`py-1.5 text-xs font-bold rounded-lg border transition ${
-                        drawTime === t
-                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-sm'
-                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {t} Seconds
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Word Category
-                </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                >
-                  <option value="General">🌍 General Mix</option>
-                  <option value="Animals">🦁 Animals &amp; Nature</option>
-                  <option value="Food">🍕 Food &amp; Cooking</option>
-                  <option value="Gaming">🎮 Gaming &amp; Tech</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-6">
-            <button
-              onClick={handleCreateRoom}
-              disabled={createLoading}
-              className="w-full py-3 px-4 rounded-xl font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 transition shadow-lg shadow-emerald-500/20"
-            >
-              {createLoading ? 'Generating Room...' : '+ Create Room 🚀'}
+    <div className="shell">
+      <Header>
+        <strong className="person"><Avatar color={session.color}/><span>{session.name}</span></strong>
+        <Link to="/leaderboard"><Trophy/> Leaderboard</Link>
+        <button className="outline-btn" onClick={handleLogout}>Change Avatar</button>
+      </Header>
+      <main className="content stack">
+        <div className="pair">
+          <section className="panel stack setup">
+            <h2><House/> Create a Private Room</h2>
+            {createError && <p role="alert" className="error">{createError}</p>}
+            <Options title="Rounds" values={[3,5,8]} selected={rounds} choose={setRounds}/>
+            <Options title="Draw Time" values={[60,80,100]} selected={drawTime} choose={setDrawTime} unit="s"/>
+            <label className="setting">Word Category
+              <select value={category} onChange={e => setCategory(e.target.value)}>
+                <option value="General">General Mix</option>
+                <option value="Animals">Animals &amp; Nature</option>
+                <option value="Food">Food &amp; Cooking</option>
+                <option value="Gaming">Gaming</option>
+                <option value="Tech">Tech &amp; Gadgets</option>
+                <option value="Movies">Movies &amp; TV</option>
+              </select>
+            </label>
+            <button className="primary" onClick={handleCreateRoom} disabled={createLoading}>
+              {createLoading ? 'Generating Room...' : <><Plus/> Create Room</>}
             </button>
-          </div>
-        </div>
-
-        {/* Join Room Card */}
-        <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-6 flex flex-col justify-between shadow-xl backdrop-blur-sm">
-          <div>
-            <div className="text-3xl mb-2">🔑</div>
-            <h2 className="text-xl font-bold text-white">Join by Room Code</h2>
-            <p className="text-xs text-slate-400 mt-1 mb-5">
-              Have a 6-character room code from a friend? Enter it below.
-            </p>
-
-            {joinError && (
-              <div className="mb-4 p-2.5 bg-red-500/15 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold">
-                {joinError}
-              </div>
-            )}
-          </div>
-
-          <form onSubmit={handleJoin} className="space-y-4">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                6-Character Room Code
-              </label>
-              <input
-                type="text"
-                value={roomCode}
-                onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                placeholder="e.g. XK92TZ"
-                maxLength={6}
-                className="w-full text-center tracking-widest font-mono text-xl font-black uppercase px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-400 transition"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={joinLoading || roomCode.trim().length !== 6}
-              className="w-full py-3 px-4 rounded-xl font-bold text-white bg-slate-700 hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed transition"
-            >
-              {joinLoading ? 'Connecting...' : 'Join Room 🎮'}
+          </section>
+          <form className="panel stack setup" onSubmit={handleJoin}>
+            <h2><KeyRound/> Join by Room Code</h2>
+            <div className="paper-plane"><Mascot/><Send/></div>
+            {joinError && <p className="error" role="alert">{joinError}</p>}
+            <label>6-character room code
+              <input value={roomCode} onChange={e => setRoomCode(e.target.value.toUpperCase())}
+                placeholder="e.g. XK92TZ" maxLength={6}/>
+            </label>
+            <button className="primary" disabled={joinLoading || roomCode.trim().length !== 6}>
+              {joinLoading ? 'Connecting...' : 'Join Room'}
             </button>
           </form>
         </div>
+        <section className="panel history">
+          <div className="spread"><h2>Recent Games</h2><Link to="/leaderboard">View All-Time Top 10 →</Link></div>
+          {recentLoading ? <p>Loading recent matches...</p> : !recentGames.length ?
+            <p>No completed matches yet. Start a room to play the first game!</p> :
+            recentGames.map(game => (
+              <div className="recent" key={game.gameId}>
+                <strong>{game.roomCode}</strong>
+                <small>{game.playerCount} {game.playerCount === 1 ? 'player' : 'players'} · R{game.currentRound}/{game.totalRounds}</small>
+                <strong>{game.finalWord}</strong>
+                <span>{game.winnerName && <><Trophy/> {game.winnerName} ({game.winnerScore} pts)</>}</span>
+                <span className="success">Finished</span>
+              </div>
+            ))}
+        </section>
       </main>
+    </div>
+  );
+}
 
-      {/* Footer */}
-      <footer className="text-center text-xs text-slate-600 py-4 border-t border-slate-800">
-        SkribblePro • Sprint 1 Room Service Active
-      </footer>
+function Options({ title, values, choose, selected, unit = '' }) {
+  return (
+    <div className="setting" role="group" aria-label={title}>
+      {title}
+      <div className="choices">
+        {values.map(value => <button key={value} className="outline-btn"
+          aria-pressed={selected === value} onClick={() => choose(value)}>{value}{unit}</button>)}
+      </div>
     </div>
   );
 }

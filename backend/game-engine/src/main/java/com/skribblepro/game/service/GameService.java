@@ -2,6 +2,7 @@ package com.skribblepro.game.service;
 
 import com.skribblepro.dto.GameStateEvent;
 import com.skribblepro.dto.game.ChatMessageEvent;
+import com.skribblepro.dto.game.GameRoundSummaryDto;
 import com.skribblepro.dto.game.GameSummaryResponse;
 import com.skribblepro.dto.game.PlayerScoreDto;
 import com.skribblepro.dto.game.SocketErrorMessage;
@@ -18,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -48,6 +50,23 @@ public class GameService {
     private static final int REVEAL_SECONDS = 5;
     private static final int DEFAULT_DRAW_SECONDS = 80;
     private static final long DEFAULT_RECONNECT_GRACE_MS = 4500L;
+    static final DefaultRedisScript<Long> RECORD_LEADERBOARD_SCRIPT = createLeaderboardScript();
+
+    private static DefaultRedisScript<Long> createLeaderboardScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setResultType(Long.class);
+        script.setScriptText("""
+                if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then
+                    return 0
+                end
+                redis.call('HSET', KEYS[3], ARGV[1], ARGV[3])
+                redis.call('ZINCRBY', KEYS[2], tonumber(ARGV[2]), ARGV[1])
+                redis.call('SADD', KEYS[1], ARGV[1])
+                redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4]))
+                return 1
+                """);
+        return script;
+    }
 
     private final StringRedisTemplate redisTemplate;
     private final SimpMessagingTemplate messagingTemplate;
@@ -288,6 +307,11 @@ public class GameService {
             redisTemplate.opsForHash().putAll(gameKey, initialState);
             redisTemplate.expire(gameKey, GAME_TTL);
 
+            // Cancel any lingering completion-retry timer from the previous game before activating the rematch
+            if (existingGameId != null && !existingGameId.isBlank()) {
+                cancelTimer(existingGameId);
+            }
+
             // Link room to active game
             redisTemplate.opsForValue().set("room:" + roomCode + ":gameId", gameIdStr, GAME_TTL);
             redisTemplate.opsForHash().put(roomKey, "status", "IN_PROGRESS");
@@ -305,10 +329,10 @@ public class GameService {
 
     public void startRound(String gameId, int roundNumber) {
         synchronized (lockFor(gameId)) {
-            cancelTimer(gameId);
             String gameKey = "game:" + gameId + ":state";
             Map<Object, Object> state = redisTemplate.opsForHash().entries(gameKey);
             if (state == null || state.isEmpty()) {
+                cancelTimer(gameId);
                 return;
             }
 
@@ -327,6 +351,10 @@ public class GameService {
                 endGame(gameId);
                 return;
             }
+
+            // Keep the prior timer alive until we are actually advancing to the next round
+            // so a transient failure or lost Redis reply inside endGame(...) is still retried.
+            cancelTimer(gameId);
 
             // Reset round-specific Redis keys
             drawingService.clearStrokes(gameId);
@@ -632,6 +660,18 @@ public class GameService {
             String existingStatus = (String) state.get("status");
             String existingPhase = (String) state.get("phase");
             if ("FINISHED".equalsIgnoreCase(existingStatus) || "GAME_OVER".equalsIgnoreCase(existingPhase)) {
+                if (needsCompletionNotification(state)) {
+                    String roomCode = (String) state.get("roomCode");
+                    String drawerGuestId = (String) state.get("drawerGuestId");
+                    String drawerName = (String) state.get("drawerName");
+                    int currentRound = Integer.parseInt((String) state.getOrDefault("currentRound", "1"));
+                    int totalRounds = Integer.parseInt((String) state.getOrDefault("totalRounds", "3"));
+                    String lastWord = resolveLastWord(gameId, state);
+                    List<PlayerScoreDto> finalScores = getScores(gameId);
+                    completeGameOverNotifications(gameId, gameKey, roomCode, currentRound, totalRounds,
+                            drawerGuestId, drawerName, lastWord, finalScores);
+                    return;
+                }
                 cancelTimer(gameId);
                 return;
             }
@@ -641,11 +681,7 @@ public class GameService {
             String drawerName = (String) state.get("drawerName");
             int currentRound = Integer.parseInt((String) state.getOrDefault("currentRound", "1"));
             int totalRounds = Integer.parseInt((String) state.getOrDefault("totalRounds", "3"));
-            String lastWord = redisTemplate.opsForValue().get("game:" + gameId + ":word");
-            if (lastWord == null || lastWord.isBlank()) {
-                Object savedLastWord = state.get("lastWord");
-                lastWord = savedLastWord instanceof String s ? s : null;
-            }
+            String lastWord = resolveLastWord(gameId, state);
             String safeDrawerName = (drawerName != null && drawerName.length() > 50)
                     ? drawerName.substring(0, 50)
                     : drawerName;
@@ -687,32 +723,110 @@ public class GameService {
                 gameRepository.save(game);
             });
 
-            cancelTimer(gameId);
+            // Atomically record leaderboard score + display name + recorded marker in one Lua script BEFORE cancelling the timer
+            // so retries after timeouts or partial failures can never double-count a player or freeze completion.
+            String recordedKey = "game:" + gameId + ":leaderboard-recorded";
+            String ttlSeconds = String.valueOf(GAME_TTL.toSeconds());
+            List<String> scriptKeys = List.of(
+                    recordedKey,
+                    LeaderboardService.LEADERBOARD_KEY,
+                    LeaderboardService.LEADERBOARD_NAMES_KEY
+            );
+            for (PlayerScoreDto dto : finalScores) {
+                if (dto.score() <= 0 || dto.guestId() == null || dto.guestId().isBlank()) {
+                    continue;
+                }
+                String displayName = (dto.name() != null && !dto.name().isBlank()) ? dto.name().trim() : "Player";
+                redisTemplate.execute(
+                        RECORD_LEADERBOARD_SCRIPT,
+                        scriptKeys,
+                        dto.guestId(),
+                        String.valueOf(dto.score()),
+                        displayName,
+                        ttlSeconds
+                );
+            }
+
+            // Complete all retryable Redis cleanup/state mutations and the player-list refresh
+            // BEFORE flipping game state to GAME_OVER or cancelling the timer so any transient
+            // Redis failure is retried cleanly by the next REVEAL countdown tick without dropping GAME_OVER.
             if (powerUpService != null) {
                 powerUpService.clearRoundPowerUps(gameId, roomCode);
+            }
+
+            if (roomCode != null) {
+                // Clear ready flags before marking the room FINISHED so a rematch requires fresh readiness
+                redisTemplate.delete("room:" + roomCode + ":ready");
+                redisTemplate.opsForHash().put("room:" + roomCode, "status", "FINISHED");
+                presenceService.broadcastPlayers(roomCode);
             }
 
             Map<String, String> endUpdates = new HashMap<>();
             endUpdates.put("status", "FINISHED");
             endUpdates.put("phase", "GAME_OVER");
             endUpdates.put("timeLeft", "0");
+            // Written atomically with GAME_OVER so a lost Redis reply still triggers room-sync & GAME_OVER retry
+            endUpdates.put("gameOverSent", "false");
             if (lastWord != null && !lastWord.isBlank()) {
                 endUpdates.put("lastWord", lastWord);
             }
             redisTemplate.opsForHash().putAll(gameKey, endUpdates);
-            if (roomCode != null) {
-                redisTemplate.opsForHash().put("room:" + roomCode, "status", "FINISHED");
+
+            completeGameOverNotifications(gameId, gameKey, roomCode, currentRound, totalRounds,
+                    drawerGuestId, drawerName, lastWord, finalScores);
+        }
+    }
+
+    private void completeGameOverNotifications(String gameId, String gameKey, String roomCode,
+                                               int currentRound, int totalRounds,
+                                               String drawerGuestId, String drawerName,
+                                               String lastWord, List<PlayerScoreDto> finalScores) {
+        if (roomCode != null && !roomCode.isBlank()) {
+            synchronized (roomStartLocks.computeIfAbsent(roomCode.trim().toUpperCase(), k -> new Object())) {
+                var valueOps = redisTemplate.opsForValue();
+                String activeGameId = valueOps != null ? valueOps.get("room:" + roomCode + ":gameId") : null;
+                if (activeGameId != null && !activeGameId.isBlank() && !gameId.equals(activeGameId)) {
+                    log.info("Skipping stale GAME_OVER notification for superseded game [{}] in room [{}] (active game=[{}])",
+                            gameId, roomCode, activeGameId);
+                    cancelTimer(gameId);
+                    redisTemplate.opsForHash().put(gameKey, "gameOverSent", "true");
+                    return;
+                }
+
                 if (roomClientService != null) {
                     roomClientService.updateRoomStatus(roomCode, "FINISHED");
                 }
+
+                log.info("Game [{}] in room [{}] finished at round {}/{}. Final standings count={}",
+                        gameId, roomCode, currentRound, totalRounds, finalScores.size());
+
+                broadcastGameState(gameId, roomCode, "GAME_OVER", currentRound, totalRounds,
+                        drawerGuestId, drawerName, 0, "", lastWord, 0, finalScores);
+
+                redisTemplate.opsForHash().put(gameKey, "gameOverSent", "true");
+                cancelTimer(gameId);
             }
-
-            log.info("Game [{}] in room [{}] finished at round {}/{}. Final standings count={}",
-                    gameId, roomCode, currentRound, totalRounds, finalScores.size());
-
-            broadcastGameState(gameId, roomCode, "GAME_OVER", currentRound, totalRounds,
-                    drawerGuestId, drawerName, 0, "", lastWord, 0, finalScores);
+            return;
         }
+
+        redisTemplate.opsForHash().put(gameKey, "gameOverSent", "true");
+        cancelTimer(gameId);
+    }
+
+    private boolean needsCompletionNotification(Map<Object, Object> state) {
+        return state != null
+                && ("FINISHED".equalsIgnoreCase((String) state.get("status"))
+                        || "GAME_OVER".equalsIgnoreCase((String) state.get("phase")))
+                && "false".equalsIgnoreCase((String) state.get("gameOverSent"));
+    }
+
+    private String resolveLastWord(String gameId, Map<Object, Object> state) {
+        String lastWord = redisTemplate.opsForValue().get("game:" + gameId + ":word");
+        if (lastWord == null || lastWord.isBlank()) {
+            Object savedLastWord = state.get("lastWord");
+            lastWord = savedLastWord instanceof String s ? s : null;
+        }
+        return lastWord;
     }
 
     public GameSummaryResponse getGame(String gameIdStr) {
@@ -767,11 +881,13 @@ public class GameService {
                     0,
                     "",
                     resolvedWord,
-                    getScores(cleanId)
+                    getScores(cleanId),
+                    toRoundSummaries(rounds)
             );
         }
 
         String phase = (String) data.getOrDefault("phase", "PICKING");
+        List<GameRound> completedRounds = gameRoundRepository.findByGameIdOrderByRoundNumberAsc(gameUuid);
         String revealedWord = null;
         if ("REVEAL".equalsIgnoreCase(phase) || "GAME_OVER".equalsIgnoreCase(phase)) {
             var valueOps = redisTemplate.opsForValue();
@@ -780,11 +896,8 @@ public class GameService {
                 Object storedLast = data.get("lastWord");
                 if (storedLast instanceof String s && !s.isBlank()) {
                     revealedWord = s;
-                } else {
-                    List<GameRound> rounds = gameRoundRepository.findByGameIdOrderByRoundNumberAsc(gameUuid);
-                    if (rounds != null && !rounds.isEmpty()) {
-                        revealedWord = rounds.get(rounds.size() - 1).getWord();
-                    }
+                } else if (completedRounds != null && !completedRounds.isEmpty()) {
+                    revealedWord = completedRounds.get(completedRounds.size() - 1).getWord();
                 }
             }
         }
@@ -802,8 +915,25 @@ public class GameService {
                 Integer.parseInt((String) data.getOrDefault("wordLength", "0")),
                 (String) data.getOrDefault("blanks", ""),
                 revealedWord,
-                getScores(cleanId)
+                getScores(cleanId),
+                toRoundSummaries(completedRounds)
         );
+    }
+
+    private List<GameRoundSummaryDto> toRoundSummaries(List<GameRound> rounds) {
+        if (rounds == null || rounds.isEmpty()) {
+            return List.of();
+        }
+        return rounds.stream()
+                .map(round -> new GameRoundSummaryDto(
+                        round.getRoundNumber(),
+                        round.getDrawerGuestId(),
+                        round.getDrawerName(),
+                        round.getWord(),
+                        round.getStartedAt(),
+                        round.getEndedAt()
+                ))
+                .toList();
     }
 
     public WordPromptMessage getDrawerWordPrompt(String gameId, String callerGuestId) {
@@ -1057,18 +1187,7 @@ public class GameService {
 
             String departedKey = "game:" + gameId + ":departed";
             var setOps = redisTemplate.opsForSet();
-            if (setOps != null) {
-                if (Boolean.TRUE.equals(setOps.isMember(departedKey, guestId))) {
-                    return;
-                }
-                setOps.add(departedKey, guestId);
-                redisTemplate.expire(departedKey, GAME_TTL);
-            }
-
-            var listOps = redisTemplate.opsForList();
-            if (listOps != null) {
-                listOps.remove("game:" + gameId + ":turn-order", 0, guestId);
-            }
+            boolean alreadyDeparted = setOps != null && Boolean.TRUE.equals(setOps.isMember(departedKey, guestId));
 
             String drawerGuestId = (String) state.get("drawerGuestId");
             String drawerName = (String) state.get("drawerName");
@@ -1077,17 +1196,41 @@ public class GameService {
 
             int remainingCount = activePlayers != null ? activePlayers.size() : 0;
             if (remainingCount < 2) {
-                log.info("Player '{}' ({}) left game [{}] in room [{}]. Remaining players={}; ending game.",
-                        safeName, guestId, gameId, roomCode, remainingCount);
-                if (remainingCount > 0) {
-                    messagingTemplate.convertAndSend(
-                            "/topic/room/" + roomCode + "/chat",
-                            new ChatMessageEvent("SYSTEM", "Game", "#EF4444",
-                                    safeName + " left the game. Not enough players to continue.", "SYSTEM", 0)
-                    );
+                // Record departure once, but always retry endGame even if a prior attempt already marked the player departed
+                if (!alreadyDeparted) {
+                    if (setOps != null) {
+                        setOps.add(departedKey, guestId);
+                        redisTemplate.expire(departedKey, GAME_TTL);
+                    }
+                    var listOps = redisTemplate.opsForList();
+                    if (listOps != null) {
+                        listOps.remove("game:" + gameId + ":turn-order", 0, guestId);
+                    }
+                    log.info("Player '{}' ({}) left game [{}] in room [{}]. Remaining players={}; ending game.",
+                            safeName, guestId, gameId, roomCode, remainingCount);
+                    if (remainingCount > 0) {
+                        messagingTemplate.convertAndSend(
+                                "/topic/room/" + roomCode + "/chat",
+                                new ChatMessageEvent("SYSTEM", "Game", "#EF4444",
+                                        safeName + " left the game. Not enough players to continue.", "SYSTEM", 0)
+                        );
+                    }
                 }
                 endGame(gameId);
                 return;
+            }
+
+            if (alreadyDeparted) {
+                return;
+            }
+            if (setOps != null) {
+                setOps.add(departedKey, guestId);
+                redisTemplate.expire(departedKey, GAME_TTL);
+            }
+
+            var listOps = redisTemplate.opsForList();
+            if (listOps != null) {
+                listOps.remove("game:" + gameId + ":turn-order", 0, guestId);
             }
 
             if (guestId.equals(drawerGuestId)) {
@@ -1157,6 +1300,10 @@ public class GameService {
                     }
                     String gameKey = "game:" + gameId + ":state";
                     Map<Object, Object> state = redisTemplate.opsForHash().entries(gameKey);
+                    if (needsCompletionNotification(state)) {
+                        endGame(gameId);
+                        return;
+                    }
                     if (state == null || !"PICKING".equalsIgnoreCase((String) state.get("phase"))) {
                         cancelTimer(gameId);
                         return;
@@ -1166,7 +1313,8 @@ public class GameService {
                     int timeLeft = updated != null ? updated.intValue() : 0;
 
                     if (timeLeft <= 0) {
-                        cancelTimer(gameId);
+                        // Keep the PICKING timer alive until handlePlayerLeft/drawerPickedWord completes
+                        // (both cancel the timer once they transition state or finish the game).
                         String roomCode = (String) state.get("roomCode");
                         String drawerName = (String) state.get("drawerName");
                         Map<Object, Object> activePlayers = redisTemplate.opsForHash().entries("room:" + roomCode + ":players");
@@ -1205,6 +1353,10 @@ public class GameService {
                     }
                     String gameKey = "game:" + gameId + ":state";
                     Map<Object, Object> state = redisTemplate.opsForHash().entries(gameKey);
+                    if (needsCompletionNotification(state)) {
+                        endGame(gameId);
+                        return;
+                    }
                     if (state == null || !"DRAWING".equalsIgnoreCase((String) state.get("phase"))) {
                         cancelTimer(gameId);
                         return;
@@ -1246,6 +1398,10 @@ public class GameService {
                     }
                     String gameKey = "game:" + gameId + ":state";
                     Map<Object, Object> state = redisTemplate.opsForHash().entries(gameKey);
+                    if (needsCompletionNotification(state)) {
+                        endGame(gameId);
+                        return;
+                    }
                     if (state == null || !"REVEAL".equalsIgnoreCase((String) state.get("phase"))) {
                         cancelTimer(gameId);
                         return;

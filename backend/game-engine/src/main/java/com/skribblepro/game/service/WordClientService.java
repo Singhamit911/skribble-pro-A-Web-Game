@@ -4,9 +4,11 @@ import com.skribblepro.dto.word.WordListResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -25,8 +27,13 @@ public class WordClientService {
     private final RestClient restClient;
 
     public WordClientService(@Value("${word-service.url:http://localhost:8083}") String wordServiceUrl) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofSeconds(2));
+        requestFactory.setReadTimeout(Duration.ofSeconds(6));
+
         this.restClient = RestClient.builder()
                 .baseUrl(wordServiceUrl)
+                .requestFactory(requestFactory)
                 .build();
     }
 

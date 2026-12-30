@@ -1,3 +1,5 @@
+import { Brand, ThemeSwitch } from '../components/Studio';
+import { ArrowRight, Check, ExternalLink, Gamepad2, Linkedin, UserRound } from 'lucide-react';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -44,73 +46,106 @@ export default function EntryPage() {
     }
   };
 
+
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-slate-800/90 border border-slate-700 rounded-2xl p-8 shadow-2xl backdrop-blur-sm">
-        <div className="text-center mb-6">
-          <div className="text-5xl mb-2">🎨</div>
-          <h1 className="text-3xl font-black tracking-tight text-white">SkribblePro</h1>
-          <p className="text-sm text-slate-400 mt-1">Multiplayer Drawing with Sabotage Power-ups</p>
-        </div>
-
-        {error && (
-          <div className="mb-4 p-3 bg-red-500/15 border border-red-500/30 rounded-xl text-red-400 text-xs font-semibold">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-              Your Player Name
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. PixelMaster"
-              maxLength={20}
-              autoFocus
-              className="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400 transition"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-              Choose Avatar Color
-            </label>
-            <div className="grid grid-cols-4 gap-3">
-              {COLOR_SWATCHES.map((color) => (
-                <button
-                  type="button"
-                  key={color}
-                  onClick={() => setSelectedColor(color)}
-                  style={{ backgroundColor: color }}
-                  className={`h-10 rounded-xl transition transform hover:scale-105 flex items-center justify-center ${
-                    selectedColor === color ? 'ring-4 ring-white ring-offset-2 ring-offset-slate-800 scale-105' : 'opacity-85'
-                  }`}
-                >
-                  {selectedColor === color && (
-                    <span className="text-white text-xs font-black drop-shadow">✓</span>
-                  )}
+    <main className="center-page welcome">
+      <ThemeSwitch/>
+      <div className="entry">
+        <h1><Brand/></h1>
+        <p>Draw, guess, and sabotage your friends.</p>
+        <form onSubmit={handleSubmit} className="panel stack">
+          {error && <p className="error" role="alert">{error}</p>}
+          <label>Player name
+            <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. PixelMaster"
+              maxLength={20} autoFocus/>
+          </label>
+          <fieldset>
+            <legend>Avatar color</legend>
+            <div className="swatches">
+              {COLOR_SWATCHES.map(color => (
+                <button type="button" key={color} aria-label={'Avatar color ' + color}
+                  aria-pressed={selectedColor === color} onClick={() => setSelectedColor(color)}
+                  style={{ backgroundColor: color }}>
+                  {selectedColor === color && <Check/>}
                 </button>
               ))}
             </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3.5 px-4 rounded-xl font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 transition duration-150 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-emerald-500/20"
-          >
-            {loading ? 'Creating session...' : 'Play Now 🚀'}
+          </fieldset>
+          <button className="primary" disabled={loading}>
+            {loading ? 'Creating session...' : <>Play Now <ArrowRight/></>}
           </button>
         </form>
-
-        <p className="text-center text-xs text-slate-500 mt-6">
-          No sign-in or password required. Pick a name and play instantly!
-        </p>
+        <small>No sign-in required</small>
       </div>
-    </div>
+
+      <div className="entry-info">
+        <section className="panel entry-card" aria-labelledby="how-to-play-heading">
+          <h2 id="how-to-play-heading"><Gamepad2 aria-hidden="true"/> How to Play</h2>
+          <ol className="how-steps">
+            <li>
+              <span className="step-num" aria-hidden="true">1</span>
+              <div>
+                <strong>Pick a word &amp; draw</strong>
+                <p>Each turn, one player chooses from 3 words and sketches it on the canvas.</p>
+              </div>
+            </li>
+            <li>
+              <span className="step-num" aria-hidden="true">2</span>
+              <div>
+                <strong>Guess fast for more points</strong>
+                <p>Type guesses in chat — close guesses show a hint, and faster answers score higher.</p>
+              </div>
+            </li>
+            <li>
+              <span className="step-num" aria-hidden="true">3</span>
+              <div>
+                <strong>Use power-ups</strong>
+                <p>Guessers get 2 sabotage tokens per turn (Freeze, Erase, Fake Lines). Drawers can use Shield (6s) or Reveal Hint once per turn.</p>
+              </div>
+            </li>
+            <li>
+              <span className="step-num" aria-hidden="true">4</span>
+              <div>
+                <strong>Rotate &amp; win</strong>
+                <p>Everyone takes a turn drawing. Highest total score after all rounds wins.</p>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <section className="panel entry-card about-card" aria-labelledby="about-heading">
+          <h2 id="about-heading"><UserRound aria-hidden="true"/> About</h2>
+          <div className="about-tags" aria-label="Developer profile">
+            <span>Amit</span>
+            <span>1.5 YOE</span>
+            <span>Java Full-Stack · Backend-Heavy</span>
+          </div>
+          <p>
+            Hi, I’m <strong>Amit</strong>, a Java Full-Stack Developer (backend-heavy) with 1.5 years of experience.
+          </p>
+          <p>
+            I built <strong>SkribblePro</strong> purely as a hands-on learning project — to dive deeper into
+            real-time WebSockets, Redis state management, PostgreSQL persistence, microservices, and resilient
+            system design.
+          </p>
+          <p>
+            It’s an independent project inspired by the classic drawing-and-guessing game format, with no
+            intention of copying or replacing <strong>Skribbl.io</strong>.
+          </p>
+          <div className="about-footer">
+            <a
+              className="outline-btn"
+              href="https://www.linkedin.com/in/contact-singhamit"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Linkedin aria-hidden="true"/>
+              Connect on LinkedIn
+              <ExternalLink aria-hidden="true" style={{ width: '0.95em', height: '0.95em' }}/>
+            </a>
+          </div>
+        </section>
+      </div>
+    </main>
   );
 }

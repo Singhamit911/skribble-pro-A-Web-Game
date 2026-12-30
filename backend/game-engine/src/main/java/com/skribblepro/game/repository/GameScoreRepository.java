@@ -10,4 +10,5 @@ import java.util.UUID;
 @Repository
 public interface GameScoreRepository extends JpaRepository<GameScore, UUID> {
     List<GameScore> findByGameIdOrderByScoreDesc(UUID gameId);
+    List<GameScore> findByGameIdInOrderByScoreDesc(List<UUID> gameIds);
 }

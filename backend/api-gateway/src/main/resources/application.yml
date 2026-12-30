@@ -45,7 +45,7 @@ spring:
         - id: game-engine
           uri: http://${GAME_ENGINE_HOST:localhost}:8082
           predicates:
-            - Path=/games, /games/**
+            - Path=/games, /games/**, /leaderboard, /leaderboard/**
 
         - id: game-engine-actuator
           uri: http://${GAME_ENGINE_HOST:localhost}:8082

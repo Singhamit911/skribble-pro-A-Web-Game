@@ -39,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -823,6 +824,41 @@ class GameServiceTest {
         assertThat(summary.drawerName()).isEqualTo("Alice");
         assertThat(summary.word()).isEqualTo("lantern");
         assertThat(summary.scores()).hasSize(2);
+        assertThat(summary.rounds()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("getGame returns round-by-round breakdown with revealed words")
+    void testGetGameIncludesRoundBreakdown() {
+        UUID gameUuid = UUID.randomUUID();
+        String gameId = gameUuid.toString();
+        GameRound round1 = new GameRound(gameUuid, 1, "drawer-1", "Alice", "lantern",
+                java.time.LocalDateTime.now().minusMinutes(2), java.time.LocalDateTime.now().minusMinutes(1));
+        GameRound round2 = new GameRound(gameUuid, 2, "player-2", "Bob", "dragon",
+                java.time.LocalDateTime.now().minusMinutes(1), java.time.LocalDateTime.now());
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        when(hashOperations.entries("game:" + gameId + ":state")).thenReturn(Map.of(
+                "id", gameId,
+                "roomCode", "XK92TZ",
+                "status", "FINISHED",
+                "phase", "GAME_OVER",
+                "drawerGuestId", "player-2",
+                "drawerName", "Bob",
+                "currentRound", "2",
+                "totalRounds", "2",
+                "lastWord", "dragon"
+        ));
+        when(gameRoundRepository.findByGameIdOrderByRoundNumberAsc(gameUuid)).thenReturn(List.of(round1, round2));
+
+        GameSummaryResponse summary = gameService.getGame(gameId);
+
+        assertThat(summary.rounds()).hasSize(2);
+        assertThat(summary.rounds().get(0).drawerName()).isEqualTo("Alice");
+        assertThat(summary.rounds().get(0).word()).isEqualTo("lantern");
+        assertThat(summary.rounds().get(1).drawerName()).isEqualTo("Bob");
+        assertThat(summary.rounds().get(1).word()).isEqualTo("dragon");
     }
 
     @Test
@@ -860,8 +896,77 @@ class GameServiceTest {
 
         gameService.endGame(gameId);
         verify(gameScoreRepository, times(2)).saveAll(anyList());
+        verify(redisTemplate).execute(
+                eq(GameService.RECORD_LEADERBOARD_SCRIPT),
+                eq(List.of("game:" + gameId + ":leaderboard-recorded", "leaderboard:alltime", "leaderboard:names")),
+                eq("drawer-1"),
+                eq("100"),
+                eq("Alice"),
+                anyString()
+        );
+        verify(redisTemplate).delete("room:XK92TZ:ready");
+        verify(presenceService).broadcastPlayers("XK92TZ");
         verify(messagingTemplate).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
         assertThat(gameEntity.getStatus()).isEqualTo("FINISHED");
+    }
+
+    @Test
+    @DisplayName("endGame executes atomic Lua leaderboard script and retries cleanly on Redis timeout without freezing")
+    void testEndGameLeaderboardFailureRetriesIdempotently() {
+        UUID gameUuid = UUID.randomUUID();
+        String gameId = gameUuid.toString();
+        Game gameEntity = new Game(gameUuid, UUID.randomUUID(), "XK92TZ");
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+
+        when(hashOperations.entries("game:" + gameId + ":state")).thenReturn(Map.of(
+                "roomCode", "XK92TZ",
+                "status", "IN_PROGRESS",
+                "phase", "REVEAL",
+                "drawerGuestId", "guest-a",
+                "drawerName", "Robin",
+                "currentRound", "3",
+                "totalRounds", "3"
+        ));
+        when(hashOperations.get("game:" + gameId + ":state", "roomCode")).thenReturn("XK92TZ");
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of(
+                "guest-a", "Robin|#FF6B6B",
+                "guest-b", "Robin|#4ECDC4"
+        ));
+        Set<org.springframework.data.redis.core.ZSetOperations.TypedTuple<String>> scores = new java.util.LinkedHashSet<>();
+        scores.add(org.springframework.data.redis.core.ZSetOperations.TypedTuple.of("guest-a", 1000.0));
+        scores.add(org.springframework.data.redis.core.ZSetOperations.TypedTuple.of("guest-b", 100.0));
+        when(zSetOperations.reverseRangeWithScores("game:" + gameId + ":scores", 0, -1)).thenReturn(scores);
+        when(gameRepository.findById(gameUuid)).thenReturn(Optional.of(gameEntity));
+
+        List<String> keys = List.of("game:" + gameId + ":leaderboard-recorded", "leaderboard:alltime", "leaderboard:names");
+        org.mockito.Mockito.lenient()
+                .when(redisTemplate.execute(eq(GameService.RECORD_LEADERBOARD_SCRIPT), eq(keys),
+                        eq("guest-a"), eq("1000"), eq("Robin"), anyString()))
+                .thenReturn(1L, 0L);
+        doThrow(new RuntimeException("Redis timeout on guest-b"))
+                .doReturn(1L)
+                .when(redisTemplate).execute(eq(GameService.RECORD_LEADERBOARD_SCRIPT), eq(keys),
+                        eq("guest-b"), eq("100"), eq("Robin"), anyString());
+
+        assertThatThrownBy(() -> gameService.endGame(gameId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Redis timeout");
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+        verify(redisTemplate, never()).delete("room:XK92TZ:ready");
+
+        // Retry completes atomically (guest-a script returns 0 because SISMEMBER == 1, guest-b commits) and broadcasts GAME_OVER
+        gameService.endGame(gameId);
+        verify(redisTemplate).delete("room:XK92TZ:ready");
+        verify(presenceService).broadcastPlayers("XK92TZ");
+        verify(messagingTemplate).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+        assertThat(GameService.RECORD_LEADERBOARD_SCRIPT.getScriptAsString())
+                .contains("SISMEMBER")
+                .contains("HSET")
+                .contains("ZINCRBY")
+                .contains("SADD");
     }
 
     @Test
@@ -911,5 +1016,329 @@ class GameServiceTest {
         wiredService.endRound(gameId);
         wiredService.shutdownScheduler();
         verify(powerUpService).clearRoundPowerUps(gameId, "XK92TZ");
+    }
+
+    @Test
+    @DisplayName("endGame ready-reset failure keeps state in REVEAL so retry clears readiness and broadcasts GAME_OVER")
+    void testEndGameReadyResetFailureRetriesCleanly() {
+        UUID gameUuid = UUID.randomUUID();
+        String gameId = gameUuid.toString();
+        String gameKey = "game:" + gameId + ":state";
+        Game gameEntity = new Game(gameUuid, UUID.randomUUID(), "XK92TZ");
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        when(hashOperations.entries(gameKey)).thenReturn(Map.of(
+                "roomCode", "XK92TZ",
+                "status", "IN_PROGRESS",
+                "phase", "REVEAL",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "3",
+                "totalRounds", "3"
+        ));
+        when(hashOperations.get(gameKey, "roomCode")).thenReturn("XK92TZ");
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of("drawer-1", "Alice|#FF6B6B"));
+        var tuple = org.springframework.data.redis.core.ZSetOperations.TypedTuple.of("drawer-1", 100.0);
+        when(zSetOperations.reverseRangeWithScores("game:" + gameId + ":scores", 0, -1)).thenReturn(Set.of(tuple));
+        when(gameRepository.findById(gameUuid)).thenReturn(Optional.of(gameEntity));
+
+        List<String> keys = List.of("game:" + gameId + ":leaderboard-recorded", "leaderboard:alltime", "leaderboard:names");
+        when(redisTemplate.execute(eq(GameService.RECORD_LEADERBOARD_SCRIPT), eq(keys),
+                eq("drawer-1"), eq("100"), eq("Alice"), anyString()))
+                .thenReturn(1L, 0L);
+        doThrow(new RuntimeException("Simulated Redis failure before ready reset"))
+                .doReturn(true)
+                .when(redisTemplate).delete("room:XK92TZ:ready");
+
+        assertThatThrownBy(() -> gameService.endGame(gameId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("ready reset");
+        verify(hashOperations, never()).put("room:XK92TZ", "status", "FINISHED");
+        verify(hashOperations, never()).putAll(eq(gameKey), anyMap());
+        verify(presenceService, never()).broadcastPlayers("XK92TZ");
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+
+        gameService.endGame(gameId);
+        var order = org.mockito.Mockito.inOrder(redisTemplate, hashOperations, presenceService, messagingTemplate);
+        order.verify(redisTemplate, times(2)).delete("room:XK92TZ:ready");
+        order.verify(hashOperations).put("room:XK92TZ", "status", "FINISHED");
+        order.verify(presenceService).broadcastPlayers("XK92TZ");
+        order.verify(hashOperations).putAll(eq(gameKey), anyMap());
+        order.verify(messagingTemplate).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+    }
+
+    @Test
+    @DisplayName("endGame player-list broadcast failure keeps state in REVEAL so retry finishes with GAME_OVER")
+    void testEndGamePlayerBroadcastFailureRetriesCleanly() {
+        UUID gameUuid = UUID.randomUUID();
+        String gameId = gameUuid.toString();
+        String gameKey = "game:" + gameId + ":state";
+        Game gameEntity = new Game(gameUuid, UUID.randomUUID(), "XK92TZ");
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        when(hashOperations.entries(gameKey)).thenReturn(Map.of(
+                "roomCode", "XK92TZ",
+                "status", "IN_PROGRESS",
+                "phase", "REVEAL",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "3",
+                "totalRounds", "3"
+        ));
+        when(hashOperations.get(gameKey, "roomCode")).thenReturn("XK92TZ");
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of("drawer-1", "Alice|#FF6B6B"));
+        var tuple = org.springframework.data.redis.core.ZSetOperations.TypedTuple.of("drawer-1", 100.0);
+        when(zSetOperations.reverseRangeWithScores("game:" + gameId + ":scores", 0, -1)).thenReturn(Set.of(tuple));
+        when(gameRepository.findById(gameUuid)).thenReturn(Optional.of(gameEntity));
+
+        List<String> keys = List.of("game:" + gameId + ":leaderboard-recorded", "leaderboard:alltime", "leaderboard:names");
+        when(redisTemplate.execute(eq(GameService.RECORD_LEADERBOARD_SCRIPT), eq(keys),
+                eq("drawer-1"), eq("100"), eq("Alice"), anyString()))
+                .thenReturn(1L, 0L);
+        doThrow(new RuntimeException("Simulated Redis failure during final player refresh"))
+                .doNothing()
+                .when(presenceService).broadcastPlayers("XK92TZ");
+
+        assertThatThrownBy(() -> gameService.endGame(gameId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("player refresh");
+        verify(hashOperations, never()).putAll(eq(gameKey), anyMap());
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+
+        gameService.endGame(gameId);
+        verify(presenceService, times(2)).broadcastPlayers("XK92TZ");
+        verify(hashOperations).putAll(eq(gameKey), anyMap());
+        verify(messagingTemplate).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+    }
+
+    @Test
+    @DisplayName("endGame recovers room sync and GAME_OVER broadcast when GAME_OVER Redis write loses its reply")
+    void testEndGameLostAckOnGameOverWriteRecoversNotification() {
+        RoomClientService roomClientService = org.mockito.Mockito.mock(RoomClientService.class);
+        GameService wiredService = new GameService(
+                redisTemplate, messagingTemplate, wordClientService, drawingService,
+                presenceService, gameRepository, gameRoundRepository, gameScoreRepository,
+                roomClientService, null, 4500L
+        );
+
+        UUID gameUuid = UUID.randomUUID();
+        String gameId = gameUuid.toString();
+        String gameKey = "game:" + gameId + ":state";
+        Game gameEntity = new Game(gameUuid, UUID.randomUUID(), "XK92TZ");
+
+        Map<Object, Object> activeState = Map.of(
+                "roomCode", "XK92TZ",
+                "status", "IN_PROGRESS",
+                "phase", "REVEAL",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "3",
+                "totalRounds", "3"
+        );
+        Map<Object, Object> persistedGameOverPendingAck = Map.of(
+                "roomCode", "XK92TZ",
+                "status", "FINISHED",
+                "phase", "GAME_OVER",
+                "gameOverSent", "false",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "3",
+                "totalRounds", "3",
+                "lastWord", "moon"
+        );
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        when(hashOperations.entries(gameKey)).thenReturn(activeState, persistedGameOverPendingAck);
+        when(hashOperations.get(gameKey, "roomCode")).thenReturn("XK92TZ");
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of("drawer-1", "Alice|#FF6B6B"));
+        var tuple = org.springframework.data.redis.core.ZSetOperations.TypedTuple.of("drawer-1", 100.0);
+        when(zSetOperations.reverseRangeWithScores("game:" + gameId + ":scores", 0, -1)).thenReturn(Set.of(tuple));
+        when(gameRepository.findById(gameUuid)).thenReturn(Optional.of(gameEntity));
+
+        List<String> keys = List.of("game:" + gameId + ":leaderboard-recorded", "leaderboard:alltime", "leaderboard:names");
+        when(redisTemplate.execute(eq(GameService.RECORD_LEADERBOARD_SCRIPT), eq(keys),
+                eq("drawer-1"), eq("100"), eq("Alice"), anyString()))
+                .thenReturn(1L);
+        doThrow(new RuntimeException("Simulated lost Redis reply after applying GAME_OVER"))
+                .when(hashOperations).putAll(eq(gameKey), anyMap());
+
+        // First call applies GAME_OVER/gameOverSent=false in Redis, then throws before sync/broadcast
+        assertThatThrownBy(() -> wiredService.endGame(gameId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("lost Redis reply");
+        verify(roomClientService, never()).updateRoomStatus("XK92TZ", "FINISHED");
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+
+        // Retry sees GAME_OVER + gameOverSent=false and completes notifications without re-saving scores or resetting ready again
+        wiredService.endGame(gameId);
+        verify(gameScoreRepository, times(1)).saveAll(anyList());
+        verify(redisTemplate, times(1)).delete("room:XK92TZ:ready");
+        verify(presenceService, times(1)).broadcastPlayers("XK92TZ");
+        verify(roomClientService, times(1)).updateRoomStatus("XK92TZ", "FINISHED");
+        verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+        verify(hashOperations).put(gameKey, "gameOverSent", "true");
+        wiredService.shutdownScheduler();
+    }
+
+    @Test
+    @DisplayName("handlePlayerLeft retries endGame when <2 players remain even after player is marked departed")
+    void testHandlePlayerLeftRetryEndsGameWithoutDuplicateChat() {
+        UUID gameUuid = UUID.randomUUID();
+        String gameId = gameUuid.toString();
+        String gameKey = "game:" + gameId + ":state";
+        Game gameEntity = new Game(gameUuid, UUID.randomUUID(), "XK92TZ");
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        when(valueOperations.get("room:XK92TZ:gameId")).thenReturn(gameId);
+        when(hashOperations.entries(gameKey)).thenReturn(Map.of(
+                "roomCode", "XK92TZ",
+                "status", "IN_PROGRESS",
+                "phase", "PICKING",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "1",
+                "totalRounds", "3"
+        ));
+        when(hashOperations.get(gameKey, "roomCode")).thenReturn("XK92TZ");
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of("player-2", "Bob|#4ECDC4"));
+        when(hashOperations.entries("game:" + gameId + ":player-meta")).thenReturn(Map.of("drawer-1", "Alice|#FF6B6B"));
+        when(setOperations.isMember("game:" + gameId + ":departed", "drawer-1")).thenReturn(false, true);
+        var tuple = org.springframework.data.redis.core.ZSetOperations.TypedTuple.of("drawer-1", 100.0);
+        when(zSetOperations.reverseRangeWithScores("game:" + gameId + ":scores", 0, -1)).thenReturn(Set.of(tuple));
+        when(gameRepository.findById(gameUuid)).thenReturn(Optional.of(gameEntity));
+
+        List<String> keys = List.of("game:" + gameId + ":leaderboard-recorded", "leaderboard:alltime", "leaderboard:names");
+        when(redisTemplate.execute(eq(GameService.RECORD_LEADERBOARD_SCRIPT), eq(keys),
+                eq("drawer-1"), eq("100"), eq("Alice"), anyString()))
+                .thenReturn(1L, 0L);
+        doThrow(new RuntimeException("Simulated Redis failure before ready reset"))
+                .doReturn(true)
+                .when(redisTemplate).delete("room:XK92TZ:ready");
+
+        assertThatThrownBy(() -> gameService.handlePlayerLeft("XK92TZ", "drawer-1", "Alice"))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("ready reset");
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+
+        gameService.handlePlayerLeft("XK92TZ", "drawer-1", "Alice");
+        verify(setOperations, times(1)).add("game:" + gameId + ":departed", "drawer-1");
+        verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/room/XK92TZ/chat"), any(ChatMessageEvent.class));
+        verify(redisTemplate, times(2)).delete("room:XK92TZ:ready");
+        verify(presenceService, times(1)).broadcastPlayers("XK92TZ");
+        verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+        verify(hashOperations).put(gameKey, "gameOverSent", "true");
+    }
+
+    @Test
+    @DisplayName("stale GAME_OVER retry skips room-sync and broadcast once a rematch replaces room gameId")
+    void testStaleGameOverRetryDoesNotOverwriteActiveRematch() {
+        RoomClientService roomClientService = org.mockito.Mockito.mock(RoomClientService.class);
+        GameService wiredService = new GameService(
+                redisTemplate, messagingTemplate, wordClientService, drawingService,
+                presenceService, gameRepository, gameRoundRepository, gameScoreRepository,
+                roomClientService, null, 4500L
+        );
+
+        String oldGameId = UUID.randomUUID().toString();
+        String newGameId = UUID.randomUUID().toString();
+        String oldGameKey = "game:" + oldGameId + ":state";
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        when(hashOperations.entries(oldGameKey)).thenReturn(Map.of(
+                "roomCode", "XK92TZ",
+                "status", "FINISHED",
+                "phase", "GAME_OVER",
+                "gameOverSent", "false",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "1",
+                "totalRounds", "1",
+                "lastWord", "moon"
+        ));
+        when(valueOperations.get("game:" + oldGameId + ":word")).thenReturn("moon");
+        when(valueOperations.get("room:XK92TZ:gameId")).thenReturn(newGameId);
+        when(zSetOperations.reverseRangeWithScores("game:" + oldGameId + ":scores", 0, -1)).thenReturn(Set.of());
+
+        wiredService.endGame(oldGameId);
+
+        verify(roomClientService, never()).updateRoomStatus(anyString(), anyString());
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+        verify(hashOperations).put(oldGameKey, "gameOverSent", "true");
+        wiredService.shutdownScheduler();
+    }
+
+    @Test
+    @DisplayName("startRound with fewer than 2 players retries lost GAME_OVER ack via endGame and keeps prior timer on failure")
+    void testStartRoundBetweenRoundsLostAckRecoversNotification() {
+        RoomClientService roomClientService = org.mockito.Mockito.mock(RoomClientService.class);
+        GameService wiredService = new GameService(
+                redisTemplate, messagingTemplate, wordClientService, drawingService,
+                presenceService, gameRepository, gameRoundRepository, gameScoreRepository,
+                roomClientService, null, 4500L
+        );
+
+        UUID gameUuid = UUID.randomUUID();
+        String gameId = gameUuid.toString();
+        String gameKey = "game:" + gameId + ":state";
+        Game gameEntity = new Game(gameUuid, UUID.randomUUID(), "XK92TZ");
+
+        Map<Object, Object> revealState = Map.of(
+                "roomCode", "XK92TZ",
+                "status", "IN_PROGRESS",
+                "phase", "REVEAL",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "1",
+                "totalRounds", "3"
+        );
+        Map<Object, Object> gameOverPendingAck = Map.of(
+                "roomCode", "XK92TZ",
+                "status", "FINISHED",
+                "phase", "GAME_OVER",
+                "gameOverSent", "false",
+                "drawerGuestId", "drawer-1",
+                "drawerName", "Alice",
+                "currentRound", "1",
+                "totalRounds", "3",
+                "lastWord", "moon"
+        );
+
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        when(hashOperations.entries(gameKey)).thenReturn(revealState, revealState, gameOverPendingAck);
+        when(hashOperations.entries("room:XK92TZ:players")).thenReturn(Map.of("drawer-1", "Alice|#FF6B6B"));
+        when(hashOperations.get(gameKey, "roomCode")).thenReturn("XK92TZ");
+        when(valueOperations.get("game:" + gameId + ":word")).thenReturn("moon");
+        when(valueOperations.get("room:XK92TZ:gameId")).thenReturn(gameId);
+        when(zSetOperations.reverseRangeWithScores("game:" + gameId + ":scores", 0, -1)).thenReturn(Set.of());
+        when(gameRepository.findById(gameUuid)).thenReturn(Optional.of(gameEntity));
+        doThrow(new RuntimeException("Simulated lost Redis reply after applying GAME_OVER"))
+                .when(hashOperations).putAll(eq(gameKey), anyMap());
+
+        // First call from between-round transition triggers endGame and throws after GAME_OVER write
+        assertThatThrownBy(() -> wiredService.startRound(gameId, 2))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("lost Redis reply");
+        verify(roomClientService, never()).updateRoomStatus("XK92TZ", "FINISHED");
+        verify(messagingTemplate, never()).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+
+        // Subsequent tick detects GAME_OVER + gameOverSent=false and completes room sync + broadcast
+        wiredService.endGame(gameId);
+        verify(roomClientService, times(1)).updateRoomStatus("XK92TZ", "FINISHED");
+        verify(messagingTemplate, times(1)).convertAndSend(eq("/topic/room/XK92TZ/game-state"), any(GameStateEvent.class));
+        verify(hashOperations).put(gameKey, "gameOverSent", "true");
+        wiredService.shutdownScheduler();
     }
 }

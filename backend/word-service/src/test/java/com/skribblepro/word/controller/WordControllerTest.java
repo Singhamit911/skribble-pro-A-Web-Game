@@ -32,4 +32,14 @@ class WordControllerTest {
                 .andExpect(jsonPath("$.category").value("Gaming"))
                 .andExpect(jsonPath("$.words", hasSize(3)));
     }
+
+    @Test
+    @DisplayName("GET /words/categories returns all 6 curated categories")
+    void testGetCategoriesEndpoint() throws Exception {
+        mockMvc.perform(get("/words/categories"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(6)))
+                .andExpect(jsonPath("$[4]").value("Tech"))
+                .andExpect(jsonPath("$[5]").value("Movies"));
+    }
 }

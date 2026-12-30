@@ -35,4 +35,9 @@ public class WordController {
 
         return ResponseEntity.ok(new WordListResponse(resolvedCategory, words));
     }
+
+    @GetMapping("/categories")
+    public ResponseEntity<List<String>> getCategories() {
+        return ResponseEntity.ok(wordService.getAvailableCategories());
+    }
 }
